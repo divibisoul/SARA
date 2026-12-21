@@ -17,7 +17,6 @@ from typing import Any, cast
 from urllib.parse import urlparse
 
 from sara.bootstrap import SaraSystem, build_default_system
-from sara.audit.agent_behavior_auditor import AgentBehaviorAuditor
 from sara.contracts.federation import FederationIdentity, CapabilityDescriptor
 from sara.meta.soul_federation import federation_manifest, SARA_OPERATIONS
 from sara.meta.n02_external_capability import N02ExternalCapabilityAdapter
