@@ -53,6 +53,7 @@ from sara.research.neural_lens import NeuralLens
 from sara.research.quantum_crawler import QuantumCrawler
 from sara.research.quantum_scanner import QuantumScanner
 from sara.audit.cycle_auditor import CycleAuditor
+from sara.audit.agent_behavior_auditor import AgentBehaviorAuditor
 from sara.omega import SoulETROmegaSystem
 from sara.rgo.engine import RGOEngine
 from sara.rgo.trinity_processor import RGOTrinityProcessor
@@ -145,6 +146,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
     storm = StormMonitor(interval_s=0.1)
     governance_backend = GovernanceBackend(module_status={})
     auditor = CycleAuditor()
+    agent_behavior_auditor = AgentBehaviorAuditor()
     trinity = TrinitySynergy(ara_extended, etr_extended, itr_extended, eru=eru)
     eru_bridge = ERUTrinityBridge(eru)
     eru_bridge.register_trinity(ara_extended, etr_extended, itr_extended)
@@ -207,7 +209,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
         ara_forge, quantum_snapshot, eru, eru_bridge, trinity_eru,
         neuro, neural_lens,
         synergy_engine, quantum_crawler, quantum_scanner, transystem,
-        storm, governance_backend, auditor, loop, trinity, sistema,
+        storm, governance_backend, auditor, agent_behavior_auditor, loop, trinity, sistema,
         aeternum_chimera, omega, mmd, rgo, trinity_rgo,
         octacore_g0, octacore_fusion, superpowers_sara_agent,
     ]
@@ -279,7 +281,8 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
             "ara_forge": ara_forge, "snapshot": quantum_snapshot,
             "neural_lens": neural_lens, "quantum_crawler": quantum_crawler,
             "quantum_scanner": quantum_scanner, "safe_sandbox": safe_sandbox,
-            "transystem": transystem, "auditor": auditor, "provenance": prov,
+            "transystem": transystem, "auditor": auditor,
+            "agent_behavior_auditor": agent_behavior_auditor, "provenance": prov,
             "decision_trace": trace, "activation_plan": CANONICAL_ACTIVATION_PLAN,
             "connected_runtime": connected_runtime,
             "aeternum_chimera": aeternum_chimera,
