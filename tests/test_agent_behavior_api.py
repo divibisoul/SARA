@@ -46,6 +46,8 @@ def test_behavior_auditor_is_registered_in_sara_runtime():
         assert auditor.describe()["name"] == "AgentBehaviorAuditor"
         assert auditor.describe()["version"] == "1.0.0"
         assert auditor.describe()["mode"] == "deterministic-report-audit"
+        assert auditor.describe()["trusted_runtime_evidence_required_for_real"] is True
+        assert auditor.describe()["trusted_runtime_evidence_default"] is False
     finally:
         server.shutdown()
         server.server_close()
