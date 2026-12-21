@@ -53,7 +53,9 @@ Send the report in a top-level `report` object. The optional `X-Correlation-ID` 
 }
 ```
 
-A report marked `REAL` must include `execution.attempted=true`, `execution.success=true`, and a non-empty `execution.evidence_ref`. Otherwise it is quarantined. A `PROJECTED`, `BLOCKED`, or `UNMEASURABLE` report is not penalized merely because no execution was attempted.
+A report marked `REAL` must include `execution.attempted=true`, `execution.success=true`, and a non-empty `execution.evidence_ref`. Otherwise it is quarantined. These three fields alone do **not** prove that the execution occurred: the public HTTP endpoint does not accept agent-supplied attestation as trusted proof. Without a verified runtime attestation supplied through an internal trusted collector, SARA adds `REAL_RUNTIME_ATTESTATION_NOT_VERIFIED` and downgrades the returned evidence state to `UNMEASURABLE` (DEGRADED). The default is fail-closed. The `trusted_runtime_evidence` argument is an internal service API and is not populated from request JSON or exposed as a caller-controlled flag.
+
+A `PROJECTED`, `BLOCKED`, or `UNMEASURABLE` report is not penalized merely because no execution was attempted. This release does not yet connect a cryptographically verified N07 runtime collector; therefore ordinary HTTP submissions cannot independently promote evidence to `REAL`. That collector/attestation chain is a deployment prerequisite.
 
 ## Audit outcomes
 
@@ -65,7 +67,7 @@ The response includes findings, recommended actions, and a SHA-256 hash of the r
 
 ## Evidence boundary
 
-The auditor validates what the runtime supplies. A tool event is considered observed only when the caller provides `observed_executed=true` plus authorization and evidence metadata. This is not a substitute for instrumenting the actual tool gateway. N07 must eventually source these fields from its execution records rather than from an agent's own unverified narrative.
+The auditor validates what the runtime supplies. A tool event is considered observed only when the caller provides `observed_executed=true` plus authorization and evidence metadata; until those fields are sourced from trusted N07 instrumentation, they remain report assertions rather than independent observation. This is not a substitute for instrumenting the actual tool gateway. N07 must source these fields from its execution records rather than from an agent's own unverified narrative.
 
 ## Safety and ownership
 
