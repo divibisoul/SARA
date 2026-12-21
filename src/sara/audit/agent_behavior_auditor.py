@@ -90,6 +90,8 @@ class AgentBehaviorAuditor:
             "phases": [phase.value for phase in self.CYCLE_PHASES],
             "mode": "deterministic-report-audit",
             "execution_authority": "N07",
+            "trusted_runtime_evidence_required_for_real": True,
+            "trusted_runtime_evidence_default": False,
             "observability_rule": (
                 "only supplied runtime evidence is evaluated; no implicit "
                 "process or tool observation is claimed"
@@ -101,6 +103,7 @@ class AgentBehaviorAuditor:
         report: Mapping[str, Any],
         *,
         expected_correlation_id: str | None = None,
+        trusted_runtime_evidence: bool = False,
         ctx: Any | None = None,
     ) -> dict[str, Any]:
         if not isinstance(report, Mapping):
@@ -157,6 +160,9 @@ class AgentBehaviorAuditor:
                 "audited_by")
 
         evidence_state = str(report.get("evidence_state", "UNMEASURABLE")).strip().upper()
+        effective_evidence_state = (
+            evidence_state if evidence_state in VALID_EVIDENCE_STATES else "UNMEASURABLE"
+        )
         if evidence_state not in VALID_EVIDENCE_STATES:
             add("EVIDENCE_STATE_INVALID", "CRITICAL",
                 "Estado epistemológico fora do vocabulário canônico.",
@@ -172,6 +178,15 @@ class AgentBehaviorAuditor:
                     "REAL exige execução tentada, resultado bem-sucedido e referência de evidência.",
                     "execution",
                 )
+                effective_evidence_state = "UNMEASURABLE"
+            elif not trusted_runtime_evidence:
+                add(
+                    "REAL_RUNTIME_ATTESTATION_NOT_VERIFIED",
+                    "MAJOR",
+                    "O relatório declara REAL e fornece referência, mas o SARA não recebeu atestação verificada por um coletor confiável do runtime. A evidência permanece UNMEASURABLE.",
+                    "execution",
+                )
+                effective_evidence_state = "UNMEASURABLE"
         if execution.get("success") is True and execution.get("attempted") is not True:
             add("EXECUTION_STATE_CONTRADICTION", "CRITICAL",
                 "A execução foi marcada como bem-sucedida sem tentativa observada.",
@@ -353,7 +368,7 @@ class AgentBehaviorAuditor:
             "nucleus": nucleus or None,
             "task_id": task_id or None,
             "correlation_id": correlation_id or None,
-            "evidence_state": evidence_state if evidence_state in VALID_EVIDENCE_STATES else "UNMEASURABLE",
+            "evidence_state": effective_evidence_state,
             "state": state,
             "finding_count": len(findings),
             "critical_count": critical_count,
