@@ -39,6 +39,18 @@ def _request(server, path, *, method="GET", body=None, token=None, correlation_i
         return exc.code, json.loads(exc.read())
 
 
+def test_behavior_auditor_is_registered_in_sara_runtime():
+    server, _ = _start_server()
+    try:
+        auditor = server.sara_system.components["agent_behavior_auditor"]
+        assert auditor.describe()["name"] == "AgentBehaviorAuditor"
+        assert auditor.describe()["version"] == "1.0.0"
+        assert auditor.describe()["mode"] == "deterministic-report-audit"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def _report():
     return {
         "agent": {"id": "SOUL.research", "version": "1.0.0", "nucleus": "N05"},
