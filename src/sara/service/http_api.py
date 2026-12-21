@@ -570,7 +570,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], sara_system: SaraSystem):
         self.sara_system = sara_system
-        self.agent_behavior_auditor = AgentBehaviorAuditor()
+        self.agent_behavior_auditor = sara_system.components["agent_behavior_auditor"]
         super().__init__(address, SaraHTTPHandler)
 
 
