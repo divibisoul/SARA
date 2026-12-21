@@ -21,7 +21,7 @@ from sara.research import (
     QuantumCrawler, NeuralLens, InnovationRadar,
     NeuroIntegrator, QuantumScanner,
 )
-from sara.audit import CycleAuditor
+from sara.audit import CycleAuditor, AgentBehaviorAuditor
 from sara.bootstrap import build_default_system, SaraSystem
 from sara.omega import SoulETROmegaSystem
 
@@ -39,5 +39,5 @@ __all__ = [
     "QuantumSnapshotSystem", "ERU_Engine", "TransystemSARA",
     "QuantumCrawler", "NeuralLens", "InnovationRadar",
     "NeuroIntegrator", "QuantumScanner",
-    "CycleAuditor", "build_default_system", "SaraSystem", "SoulETROmegaSystem",
+    "CycleAuditor", "AgentBehaviorAuditor", "build_default_system", "SaraSystem", "SoulETROmegaSystem",
 ]
