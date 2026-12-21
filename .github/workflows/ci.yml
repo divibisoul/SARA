@@ -5,6 +5,12 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  pull_request:
+    paths:
+      - "src/sara/**"
+      - "tests/**"
+      - "docs/AGENT_BEHAVIOR_AUDITOR_V1.md"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 jobs:
