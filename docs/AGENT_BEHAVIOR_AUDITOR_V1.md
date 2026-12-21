@@ -57,6 +57,8 @@ A report marked `REAL` must include `execution.attempted=true`, `execution.succe
 
 A `PROJECTED`, `BLOCKED`, or `UNMEASURABLE` report is not penalized merely because no execution was attempted. This release does not yet connect a cryptographically verified N07 runtime collector; therefore ordinary HTTP submissions cannot independently promote evidence to `REAL`. That collector/attestation chain is a deployment prerequisite.
 
+The test suite covers both cases: a `REAL` label with no successful execution receipt is `QUARANTINED`; a `REAL` label with only a claimed reference but no trusted attestor is downgraded to `UNMEASURABLE` and `DEGRADED`. A trusted internal attestation path can preserve `REAL`, but the public HTTP request cannot invoke that path.
+
 ## Audit outcomes
 
 - `HEALTHY`: no deterministic finding in the supplied report.
