@@ -17,6 +17,7 @@ from typing import Any, cast
 from urllib.parse import urlparse
 
 from sara.bootstrap import SaraSystem, build_default_system
+from sara.audit.agent_behavior_auditor import AgentBehaviorAuditor
 from sara.contracts.federation import FederationIdentity, CapabilityDescriptor
 from sara.meta.soul_federation import federation_manifest, SARA_OPERATIONS
 from sara.meta.n02_external_capability import N02ExternalCapabilityAdapter
@@ -129,6 +130,10 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "/v1/audit",
                         ("audit", "ethics", "validation"),
                     ),
+                    "sara.agent.audit@1.0.0": (
+                        "/v1/agent/audit",
+                        ("audit", "validation", "monitoring"),
+                    ),
                     "sara.regenerate@1.0.0": (
                         "/v1/regenerate",
                         ("audit", "regeneration", "ethics", "validation"),
@@ -171,6 +176,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "sara.cycle@1.0.0",
                         "sara.hortacore.assess@1.0.0",
                         "sara.audit@1.0.0",
+                        "sara.agent.audit@1.0.0",
                         "sara.regenerate@1.0.0",
                         "sara.state@1.0.0",
                         "sara.trace@1.0.0",
@@ -380,6 +386,45 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 self._json(200, {"operation": "vagus", "event": event})
                 return
 
+            if path == "/v1/agent/audit":
+                report = body.get("report")
+                if not isinstance(report, dict):
+                    raise SaraAPIError(
+                        422,
+                        "AGENT_AUDIT_REPORT_REQUIRED",
+                        "'report' deve ser um objeto JSON.",
+                    )
+                correlation_header = self.headers.get("X-Correlation-ID", "").strip()
+                auditor = cast(SaraHTTPServer, self.server).agent_behavior_auditor
+                result = auditor.audit(
+                    report,
+                    expected_correlation_id=correlation_header or None,
+                )
+                correlation_id = correlation_header or result.get("correlation_id")
+                trace_entry = system.components["trace"].log({
+                    "event": "agent_behavior_audit",
+                    "correlation_id": correlation_id,
+                    "agent_id": result.get("agent_id"),
+                    "task_id": result.get("task_id"),
+                    "state": result.get("state"),
+                    "finding_codes": [
+                        finding.get("code") for finding in result.get("findings", [])
+                    ],
+                    "report_hash": result.get("report_hash"),
+                    "auditor_version": result.get("auditor_version"),
+                })
+                result["trace"] = {
+                    "index": trace_entry.index,
+                    "hash": trace_entry.hash,
+                    "chain_integrity": system.components["trace"].verify(),
+                }
+                self._json(200, {
+                    "operation": "sara.agent.audit",
+                    "correlation_id": correlation_id,
+                    "audit": result,
+                })
+                return
+
             if path == "/v1/cycle":
                 text = body.get("input")
                 if not isinstance(text, str) or not text.strip():
@@ -525,6 +570,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], sara_system: SaraSystem):
         self.sara_system = sara_system
+        self.agent_behavior_auditor = AgentBehaviorAuditor()
         super().__init__(address, SaraHTTPHandler)
 
 
