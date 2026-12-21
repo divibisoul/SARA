@@ -66,6 +66,7 @@ def test_real_evidence_can_only_be_accepted_by_trusted_internal_attestor():
 
 def test_real_without_runtime_proof_is_quarantined():
     report = base_report()
+    report["evidence_state"] = "REAL"
     report["execution"] = {"attempted": False, "success": False}
     result = AgentBehaviorAuditor().audit(report)
     assert result["state"] == "QUARANTINED"
