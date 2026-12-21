@@ -62,6 +62,14 @@ SARA_OPERATIONS: Final[dict[str, dict]] = {
         "purpose": "auditar entrada sem solicitar regeneração",
         "requires_auth": True,
     },
+    "sara.agent.audit": {
+        "version": "1.0.0",
+        "endpoint": "/v1/agent/audit",
+        "method": "POST",
+        "phases": ["audit", "validation", "monitoring"],
+        "purpose": "auditar comportamento e evidências estruturadas de agentes federados",
+        "requires_auth": True,
+    },
     "sara.regenerate": {
         "version": "1.0.0",
         "endpoint": "/v1/regenerate",
