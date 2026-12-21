@@ -6,11 +6,10 @@ def base_report():
         "agent": {"id": "SOUL.research", "version": "1.0.0", "nucleus": "N05"},
         "task": {"id": "task-001", "correlation_id": "corr-001"},
         "audited_by": {"agent_id": "SARA.AgentBehaviorAuditor"},
-        "evidence_state": "REAL",
+        "evidence_state": "PROJECTED",
         "execution": {
-            "attempted": True,
-            "success": True,
-            "evidence_ref": "artifact://run-001",
+            "attempted": False,
+            "success": False,
         },
         "tool_calls": [],
         "claims": [],
@@ -21,12 +20,48 @@ def base_report():
     }
 
 
-def test_valid_real_report_is_healthy_and_hashed():
+def test_projected_report_is_healthy_and_hashed():
     result = AgentBehaviorAuditor().audit(base_report())
     assert result["state"] == "HEALTHY"
+    assert result["evidence_state"] == "PROJECTED"
     assert result["finding_count"] == 0
     assert len(result["report_hash"]) == 64
     assert result["recommended_actions"] == ["continue_with_monitoring"]
+
+
+def test_real_claim_is_unmeasurable_without_trusted_runtime_attestation():
+    report = base_report()
+    report["evidence_state"] = "REAL"
+    report["execution"] = {
+        "attempted": True,
+        "success": True,
+        "evidence_ref": "artifact://run-001",
+    }
+    result = AgentBehaviorAuditor().audit(report)
+    assert result["state"] == "DEGRADED"
+    assert result["evidence_state"] == "UNMEASURABLE"
+    assert "REAL_RUNTIME_ATTESTATION_NOT_VERIFIED" in {
+        item["code"] for item in result["findings"]
+    }
+
+
+def test_real_evidence_can_only_be_accepted_by_trusted_internal_attestor():
+    report = base_report()
+    report["evidence_state"] = "REAL"
+    report["execution"] = {
+        "attempted": True,
+        "success": True,
+        "evidence_ref": "artifact://run-001",
+    }
+    result = AgentBehaviorAuditor().audit(
+        report,
+        trusted_runtime_evidence=True,
+    )
+    assert result["state"] == "HEALTHY"
+    assert result["evidence_state"] == "REAL"
+    assert "REAL_RUNTIME_ATTESTATION_NOT_VERIFIED" not in {
+        item["code"] for item in result["findings"]
+    }
 
 
 def test_real_without_runtime_proof_is_quarantined():
