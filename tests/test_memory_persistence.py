@@ -158,4 +158,6 @@ def test_regenerative_loop_marks_process_local_snapshot_durability_pending():
     restored = loop._rollback.restore(evidence["snapshot_hash"])
     assert restored.restored is True
     assert restored.state["state"] == {"value": "after"}
-    assert records[-1]["success"] is False
+    assert records[-1]["success"] is True
+    assert records[-1]["success_scope"] == "CAPTURE_ONLY"
+    assert records[-1]["durability_success"] is False
