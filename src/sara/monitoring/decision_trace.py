@@ -44,6 +44,8 @@ class DecisionTrace:
             "status": self.STATUS.value, "role": self.ROLE.value,
             "dependencies": list(self.DEPENDENCIES),
             "phases": [p.value for p in self.CYCLE_PHASES],
+            "storage_scope": "PROCESS_LOCAL",
+            "external_publication_status": "NOT_PERFORMED",
             "ipfs_ready": self.is_ipfs_ready(),
         }
 
@@ -84,7 +86,13 @@ class DecisionTrace:
 
     def publish_to_ipfs(self, entry: TraceEntry) -> str:
         endpoint = os.getenv("SARA_IPFS_API_URL", "").strip()
-
+        payload = json.dumps({
+            "index": entry.index,
+            "ts": entry.ts,
+            "decision": entry.decision,
+            "prev_hash": entry.prev_hash,
+            "hash": entry.hash,
+        }, ensure_ascii=False).encode("utf-8")
 
         if not endpoint:
             ipfs_cli = shutil.which("ipfs")
@@ -110,13 +118,6 @@ class DecisionTrace:
             return cid
 
         boundary = "----SARAIPFSBOUNDARY"
-        payload = json.dumps({
-            "index": entry.index,
-            "ts": entry.ts,
-            "decision": entry.decision,
-            "prev_hash": entry.prev_hash,
-            "hash": entry.hash,
-        }, ensure_ascii=False).encode("utf-8")
         body = (
             f"--{boundary}\r\n"
             "Content-Disposition: form-data; name=\"file\"; filename=\"decision-trace.json\"\r\n"
