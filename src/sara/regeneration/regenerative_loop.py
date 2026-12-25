@@ -567,9 +567,11 @@ class RegenerativeLoop:
             "persistence_status": "PENDING_INFRASTRUCTURE",
             "restart_recovery_status": "NOT_IMPLEMENTED",
         }
-        self._record(ctx, CyclePhase.SNAPSHOT, "EmergencyRollback", False,
+        self._record(ctx, CyclePhase.SNAPSHOT, "EmergencyRollback", True,
                      snapshot_hash=snap,
+                     success_scope="CAPTURE_ONLY",
                      capture_success=True,
+                     durability_success=False,
                      durable=False,
                      storage_scope="PROCESS_LOCAL",
                      persistence_status="PENDING_INFRASTRUCTURE",
