@@ -90,6 +90,32 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
     report["memory_loaded"] = loaded_memory
     report["temporal_loaded"] = loaded_temporal
     trace = DecisionTrace()
+    memory_description = memory.describe()
+    temporal_description = temporal.describe()
+    report["storage_evidence"] = {
+        "regenerative_memory": {
+            "configured": memory_description["persistence_enabled"],
+            "loaded": loaded_memory,
+            "storage_scope": "FILE_BACKED_CONFIGURED" if memory_description["persistence_enabled"] else "PROCESS_LOCAL",
+            "status": "CONFIGURED_NOT_RESTART_VERIFIED" if memory_description["persistence_enabled"] else "PENDING_INFRASTRUCTURE",
+        },
+        "temporal_vector_db": {
+            "configured": temporal_description["persistence_enabled"],
+            "loaded": loaded_temporal,
+            "storage_scope": "FILE_BACKED_CONFIGURED" if temporal_description["persistence_enabled"] else "PROCESS_LOCAL",
+            "status": "CONFIGURED_NOT_RESTART_VERIFIED" if temporal_description["persistence_enabled"] else "PENDING_INFRASTRUCTURE",
+        },
+        "emergency_rollback": {
+            "storage_scope": "PROCESS_LOCAL",
+            "durable": False,
+            "restart_recovery": "NOT_IMPLEMENTED",
+        },
+        "decision_trace": {
+            "storage_scope": "PROCESS_LOCAL",
+            "ipfs_ready": trace.is_ipfs_ready(),
+            "external_publication_status": "NOT_PERFORMED",
+        },
+    }
 
     ara = ARA(dna, temporal, prov)
     ara_extended = ARA_Extended(dna, temporal, prov)
