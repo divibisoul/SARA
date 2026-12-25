@@ -38,6 +38,9 @@ class QuantumSnapshotSystem:
             "dependencies": list(self.DEPENDENCIES),
             "phases": [p.value for p in self.CYCLE_PHASES],
             "snapshot_count": len(self._snapshots),
+            "storage_scope": "PROCESS_LOCAL",
+            "durable": False,
+            "restart_recovery": "NOT_IMPLEMENTED",
         }
 
     def snapshot(self, state: dict) -> str:
