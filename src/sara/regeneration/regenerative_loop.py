@@ -520,15 +520,38 @@ class RegenerativeLoop:
         }, label=f"{ctx.cycle_id}::iteration::{idx}")
         memory_persisted = self._memory.persist_if_configured()
         temporal_persisted = self._temporal.persist_if_configured()
+        file_persistence_complete = memory_persisted and temporal_persisted
+        any_file_persistence = memory_persisted or temporal_persisted
+        storage_scope = (
+            "FILE_BACKED" if file_persistence_complete
+            else "MIXED" if any_file_persistence
+            else "PROCESS_LOCAL"
+        )
+        persistence_status = (
+            "FILE_PERSISTED" if file_persistence_complete
+            else "PARTIAL" if any_file_persistence
+            else "PENDING_INFRASTRUCTURE"
+        )
         cycle["phases"]["persistence"] = {
             "temporal_id": rid,
             "memory_persisted": memory_persisted,
             "temporal_persisted": temporal_persisted,
+            "stored_in_memory": True,
+            "file_persistence_complete": file_persistence_complete,
+            "storage_scope": storage_scope,
+            "persistence_status": persistence_status,
+            "restart_recovery_status": "NOT_VERIFIED",
         }
-        self._record(ctx, CyclePhase.PERSISTENCE, "RegenerativeMemory", True,
+        self._record(ctx, CyclePhase.PERSISTENCE, "RegenerativeMemory",
+                     file_persistence_complete,
                      temporal_id=rid,
                      memory_persisted=memory_persisted,
-                     temporal_persisted=temporal_persisted)
+                     temporal_persisted=temporal_persisted,
+                     stored_in_memory=True,
+                     file_persistence_complete=file_persistence_complete,
+                     storage_scope=storage_scope,
+                     persistence_status=persistence_status,
+                     restart_recovery_status="NOT_VERIFIED")
 
     def _phase_snapshot(self, ctx, cycle, idx):
         snap = self._rollback.capture(
@@ -536,9 +559,21 @@ class RegenerativeLoop:
             {"cycle_id": ctx.cycle_id, "iteration": idx, "state": ctx.current},
             scope="full",
         )
-        cycle["phases"]["snapshot"] = {"snapshot_hash": snap}
-        self._record(ctx, CyclePhase.SNAPSHOT, "EmergencyRollback", True,
-                     snapshot_hash=snap)
+        cycle["phases"]["snapshot"] = {
+            "snapshot_hash": snap,
+            "capture_success": True,
+            "durable": False,
+            "storage_scope": "PROCESS_LOCAL",
+            "persistence_status": "PENDING_INFRASTRUCTURE",
+            "restart_recovery_status": "NOT_IMPLEMENTED",
+        }
+        self._record(ctx, CyclePhase.SNAPSHOT, "EmergencyRollback", False,
+                     snapshot_hash=snap,
+                     capture_success=True,
+                     durable=False,
+                     storage_scope="PROCESS_LOCAL",
+                     persistence_status="PENDING_INFRASTRUCTURE",
+                     restart_recovery_status="NOT_IMPLEMENTED")
 
     def _phase_monitoring(self, ctx, cycle):
         # Registra a fase canônica antes das integrações auxiliares.
