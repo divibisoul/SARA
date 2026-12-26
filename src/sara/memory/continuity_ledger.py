@@ -168,6 +168,11 @@ class ContinuityLedger:
                 "COMPLETED/CANCELLED requires closure_evidence and closed_by.",
             )
 
+        if "last_confirmed_state" not in record:
+            raise ContinuityLedgerError(
+                "CONTINUITY_LAST_STATE_REQUIRED",
+                "last_confirmed_state must be supplied explicitly; use null only when no state has been observed.",
+            )
         last_state = record.get("last_confirmed_state")
         try:
             json.dumps(last_state, ensure_ascii=False)
