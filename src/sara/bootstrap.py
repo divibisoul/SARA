@@ -23,6 +23,7 @@ from sara.memory.temporal_vector_db import TemporalVectorDB
 from sara.memory.regenerative_memory import RegenerativeMemory
 from sara.memory.working_memory import WorkingMemory
 from sara.memory.lexical_retrieval import LexicalRetrieval
+from sara.memory.continuity_ledger import ContinuityLedger
 from sara.security.identity_core import IdentityCore
 from sara.security.emergency_rollback import EmergencyRollback
 from sara.security.ethical_filter_chain import EthicalFilterChain
@@ -86,6 +87,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
     lexical_retrieval = LexicalRetrieval()
     loaded_memory = memory.load_if_configured()
     loaded_temporal = temporal.load_if_configured()
+    continuity = ContinuityLedger(memory, loaded_from_persistent_store=loaded_memory)
     rollback = EmergencyRollback()
     report["memory_loaded"] = loaded_memory
     report["temporal_loaded"] = loaded_temporal
@@ -294,7 +296,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
             "itr": itr, "itr_extended": itr_extended,
             "trinity": trinity, "trinity_eru": trinity_eru,
             "eru_bridge": eru_bridge, "identity": identity,
-            "memory": memory, "working_memory": working_memory,
+            "memory": memory, "continuity": continuity, "working_memory": working_memory,
             "temporal": temporal, "dna": dna,
             "filters": filters, "rollback": rollback, "trace": trace,
             "loop": loop, "sistema_vivo": sistema, "governed": governed,

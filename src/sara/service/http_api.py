@@ -21,6 +21,7 @@ from sara.contracts.federation import FederationIdentity, CapabilityDescriptor
 from sara.meta.soul_federation import federation_manifest, SARA_OPERATIONS
 from sara.meta.n02_external_capability import N02ExternalCapabilityAdapter
 from sara.rgo.contracts import RGOValidationError
+from sara.memory.continuity_ledger import ContinuityLedgerError
 
 _RATE_WINDOW_S = 60
 _RATE_MAX = 60
@@ -141,6 +142,9 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "/v1/trace/{cycle_id}",
                         ("persistence", "monitoring"),
                     ),
+                    "sara.continuity.record@1.0.0": ("/v1/continuity/record", ("persistence",)),
+                    "sara.continuity.recover@1.0.0": ("/v1/continuity/recover", ("persistence", "monitoring")),
+                    "sara.continuity.status@1.0.0": ("/v1/continuity/status", ("persistence", "monitoring")),
                     "rgo.ingest@1.0.0": ("/v1/rgo/ingest", ("governance", "persistence", "monitoring")),
                     "rgo.state@1.0.0": ("/v1/rgo/state", ("monitoring", "persistence")),
                     "rgo.trinity.process@1.0.0": ("/v1/rgo/trinity", ("ingestion", "audit", "strategy", "ethics", "regeneration", "execution", "persistence", "monitoring")),
@@ -174,6 +178,9 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "sara.regenerate@1.0.0",
                         "sara.state@1.0.0",
                         "sara.trace@1.0.0",
+                        "sara.continuity.record@1.0.0",
+                        "sara.continuity.recover@1.0.0",
+                        "sara.continuity.status@1.0.0",
                         "rgo.ingest@1.0.0",
                         "rgo.state@1.0.0",
                         "rgo.trinity.process@1.0.0",
@@ -188,6 +195,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "working": system.components["working_memory"].describe(),
                         "episodic": system.components["memory"].describe(),
                         "semantic_vector": system.components["temporal"].describe(),
+                        "continuity": system.components["continuity"].describe(),
                     },
                     "provenance_integrity": system.components["provenance"].verify_integrity() if "provenance" in system.components else None,
                     "rollback_chain_integrity": system.components["rollback"].verify_chain(),
@@ -230,6 +238,12 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
             if path == "/v1/state":
                 self._json(200, system.sistema_vivo.state())
                 return
+            if path == "/v1/continuity/status":
+                self._json(200, {
+                    "operation": "sara.continuity.status",
+                    "continuity": system.components["continuity"].describe(),
+                })
+                return
             if path == "/v1/rgo/state":
                 state = system.components["rgo"].state()
                 self._json(200, state.__dict__)
@@ -264,6 +278,64 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
             body = self._body()
             if not system.ready:
                 raise SaraAPIError(503, "NOT_READY", "SARA não passou pelas invariantes de bootstrap.", system.invariant_report)
+
+            if path == "/v1/continuity/record":
+                record = body.get("record")
+                if not isinstance(record, dict):
+                    raise SaraAPIError(422, "CONTINUITY_RECORD_MUST_BE_OBJECT", "'record' deve ser objeto JSON.")
+                require_durable = body.get("require_durable", True)
+                if not isinstance(require_durable, bool):
+                    raise SaraAPIError(422, "CONTINUITY_REQUIRE_DURABLE_MUST_BE_BOOLEAN", "'require_durable' deve ser booleano.")
+                try:
+                    result = system.components["continuity"].record(record, require_durable=require_durable)
+                except ContinuityLedgerError as exc:
+                    raise SaraAPIError(exc.status, exc.code, str(exc), exc.details) from exc
+                correlation = self.headers.get("X-Correlation-ID", "").strip() or str(record.get("correlation_id", "")).strip()
+                self._json(200, {
+                    "operation": "sara.continuity.record",
+                    "correlation_id": correlation or None,
+                    **result,
+                })
+                return
+
+            if path == "/v1/continuity/recover":
+                scope_user = body.get("scope_user")
+                scope_agent = body.get("scope_agent")
+                if not isinstance(scope_user, str) or not isinstance(scope_agent, str):
+                    raise SaraAPIError(422, "CONTINUITY_SCOPE_REQUIRED", "'scope_user' e 'scope_agent' devem ser strings.")
+                include_closed = body.get("include_closed", False)
+                if not isinstance(include_closed, bool):
+                    raise SaraAPIError(422, "CONTINUITY_INCLUDE_CLOSED_MUST_BE_BOOLEAN", "'include_closed' deve ser booleano.")
+                query = body.get("query", "")
+                if not isinstance(query, str):
+                    raise SaraAPIError(422, "CONTINUITY_QUERY_MUST_BE_STRING", "'query' deve ser string.")
+                raw_limit = body.get("limit", 100)
+                if not isinstance(raw_limit, int) or isinstance(raw_limit, bool):
+                    raise SaraAPIError(422, "CONTINUITY_LIMIT_INVALID", "'limit' deve ser inteiro.")
+                raw_offset = body.get("offset", 0)
+                if not isinstance(raw_offset, int) or isinstance(raw_offset, bool):
+                    raise SaraAPIError(422, "CONTINUITY_OFFSET_INVALID", "'offset' deve ser inteiro.")
+                raw_snapshot_at = body.get("snapshot_at")
+                if raw_snapshot_at is not None and not isinstance(raw_snapshot_at, str):
+                    raise SaraAPIError(422, "CONTINUITY_SNAPSHOT_INVALID", "'snapshot_at' deve ser texto ISO-8601.")
+                try:
+                    result = system.components["continuity"].recover(
+                        scope_user=scope_user,
+                        scope_agent=scope_agent,
+                        include_closed=include_closed,
+                        query=query,
+                        limit=raw_limit,
+                        offset=raw_offset,
+                        snapshot_at=raw_snapshot_at,
+                    )
+                except ContinuityLedgerError as exc:
+                    raise SaraAPIError(exc.status, exc.code, str(exc), exc.details) from exc
+                correlation = self.headers.get("X-Correlation-ID", "").strip()
+                self._json(200, {
+                    **result,
+                    "correlation_id": correlation or None,
+                })
+                return
 
             if path == "/v1/external/capability":
                 endpoint = os.getenv("SOUL_MESH_N07_URL", "").strip()

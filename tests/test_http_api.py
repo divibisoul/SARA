@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 import urllib.request
 import urllib.error
 
@@ -244,6 +245,158 @@ def test_grce_hooks_execute_real_trinity_and_return_all_hook_evidence():
         assert any(name.startswith("TRINITY::ARA") for name in names)
         assert any("ITR" in name for name in names)
         assert any("ETR" in name for name in names)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_continuity_operations_are_discoverable_and_report_durability():
+    server, _ = _start_server()
+    try:
+        status, payload = _request(
+            server, "/v1/capabilities", token="test-token-123456789"
+        )
+        assert status == 200
+        assert "sara.continuity.record@1.0.0" in payload["operations"]
+        assert "sara.continuity.recover@1.0.0" in payload["operations"]
+        assert "sara.continuity.status@1.0.0" in payload["operations"]
+        assert payload["memory_layers"]["continuity"]["source_of_truth"] == "SARA.RegenerativeMemory"
+
+        status, status_payload = _request(
+            server, "/v1/continuity/status", token="test-token-123456789"
+        )
+        assert status == 200
+        assert status_payload["continuity"]["durability_state"] == "PROCESS_LOCAL_NOT_DURABLE"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_continuity_record_fails_closed_without_persistent_memory(monkeypatch):
+    monkeypatch.delenv("SARA_MEMORY_PERSIST_PATH", raising=False)
+    server, _ = _start_server()
+    try:
+        status, payload = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": {
+                "record_id": "http-task-001",
+                "scope_user": "scope-http-user",
+                "scope_agent": "SOUL.N07",
+                "title": "Recover pending work",
+                "source": "http-test",
+                "last_confirmed_state": {"stage": "before"},
+                "next_action": "recover task",
+                "completion_condition": "task recovered",
+            }},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-001",
+        )
+        assert status == 503
+        assert payload["error"]["code"] == "CONTINUITY_PERSISTENCE_NOT_CONFIGURED"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_continuity_record_and_recover_use_persistent_sara_memory(monkeypatch, tmp_path):
+    memory_path = tmp_path / "continuity-memory.json"
+    monkeypatch.setenv("SARA_MEMORY_PERSIST_PATH", str(memory_path))
+    server, _ = _start_server()
+    try:
+        record = {
+            "record_id": "http-task-002",
+            "scope_user": "scope-http-user",
+            "scope_agent": "SOUL.N07",
+            "title": "Continue federated field integration",
+            "status": "OPEN",
+            "source": "http-test",
+            "source_ref": "test://continuity",
+            "last_confirmed_state": {"stage": "field-discovery"},
+            "evidence_refs": ["test://field-discovery"],
+            "dependencies": ["SARA continuity"],
+            "blockers": [],
+            "relation_id": "relation-http-user-agent-field",
+            "relation_context": {"participants": ["scope-http-user", "SOUL.N07"], "fruit": "field snapshot"},
+            "next_action": "connect N07 proxy",
+            "completion_condition": "recovery verified",
+        }
+        status, stored = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": record},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-002",
+        )
+        assert status == 200
+        assert stored["record"]["revision"] == 1
+        assert stored["record"]["relation_id"] == "relation-http-user-agent-field"
+        assert stored["durability_state"] == "FILE_PERSISTED_NOT_RESTART_VERIFIED"
+        assert memory_path.exists()
+
+        second_record = dict(record)
+        second_record["record_id"] = "http-task-003"
+        second_record["title"] = "Continue second federated task"
+        second_record["last_confirmed_state"] = {"stage": "proxy-connected"}
+        status, second_stored = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": second_record},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-003",
+        )
+        assert status == 200
+        assert second_stored["record"]["revision"] == 1
+
+        status, first_page = _request(
+            server,
+            "/v1/continuity/recover",
+            method="POST",
+            body={"scope_user": "scope-http-user", "scope_agent": "SOUL.N07", "limit": 1, "offset": 0},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-recover-002",
+        )
+        assert status == 200
+        assert first_page["correlation_id"] == "corr-continuity-recover-002"
+        assert first_page["recovered_count"] == 1
+        assert first_page["total_count"] == 2
+        assert first_page["truncated"] is True
+        assert first_page["next_offset"] == 1
+        assert first_page["snapshot_at"]
+
+        time.sleep(0.002)
+        third_record = dict(record)
+        third_record["record_id"] = "http-task-004"
+        third_record["title"] = "Created after recovery snapshot"
+        status, third_stored = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": third_record},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-004",
+        )
+        assert status == 200
+
+        status, second_page = _request(
+            server,
+            "/v1/continuity/recover",
+            method="POST",
+            body={"scope_user": "scope-http-user", "scope_agent": "SOUL.N07", "limit": 1, "offset": 1, "snapshot_at": first_page["snapshot_at"]},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-recover-003",
+        )
+        assert status == 200
+        assert second_page["recovered_count"] == 1
+        assert second_page["total_count"] == 2
+        assert second_page["truncated"] is False
+        assert second_page["next_offset"] is None
+        assert {first_page["records"][0]["record_id"], second_page["records"][0]["record_id"]} == {"http-task-002", "http-task-003"}
+        assert "http-task-004" not in {item["record_id"] for item in first_page["records"] + second_page["records"]}
+        assert first_page["integrity_verified"] is True
     finally:
         server.shutdown()
         server.server_close()
