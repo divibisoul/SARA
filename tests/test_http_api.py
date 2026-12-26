@@ -5,6 +5,7 @@ import time
 import urllib.request
 import urllib.error
 
+from sara.service import http_api
 from sara.service.http_api import create_server
 
 
@@ -398,5 +399,29 @@ def test_continuity_record_and_recover_use_persistent_sara_memory(monkeypatch, t
         assert "http-task-004" not in {item["record_id"] for item in first_page["records"] + second_page["records"]}
         assert first_page["integrity_verified"] is True
     finally:
+        server.shutdown()
+        server.server_close()
+
+
+
+def test_authenticated_post_endpoints_enforce_rate_limit():
+    server, _ = _start_server()
+    client_ip = "127.0.0.1"
+    try:
+        with http_api._rate_lock:
+            http_api._rate_state.pop(client_ip, None)
+            http_api._rate_state[client_ip] = (http_api._RATE_MAX, time.monotonic())
+        status, payload = _request(
+            server,
+            "/v1/audit",
+            method="POST",
+            body={"input": "rate-limit regression"},
+            token="test-token-123456789",
+        )
+        assert status == 429
+        assert payload["error"]["code"] == "RATE_LIMITED"
+    finally:
+        with http_api._rate_lock:
+            http_api._rate_state.pop(client_ip, None)
         server.shutdown()
         server.server_close()
