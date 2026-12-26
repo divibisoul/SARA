@@ -175,6 +175,8 @@ def test_loop_convergencia_com_entrada_limpa(components):
     report = _loop(components).run("promover autonomia comunitária")
     assert report.converged is True
     assert report.rollback_performed is False
+    assert report.execution_report["trace_integrity"] is None
+    assert report.execution_report["trace_integrity_state"] == "UNMEASURABLE_NOT_CONFIGURED"
 
 
 def test_loop_rollback_por_etr(components):
