@@ -549,6 +549,7 @@ class RegenerativeLoop:
             "persistence_status": persistence_status,
             "restart_recovery_status": "NOT_VERIFIED",
             "blocking": file_persistence_complete,
+            "release_blocking": not file_persistence_complete,
             "non_blocking_reason": (
                 None if file_persistence_complete else f"PERSISTENCE_{persistence_status}"
             ),
@@ -563,7 +564,8 @@ class RegenerativeLoop:
                      storage_scope=storage_scope,
                      persistence_status=persistence_status,
                      restart_recovery_status="NOT_VERIFIED",
-                     blocking=not file_persistence_complete,
+                     blocking=file_persistence_complete,
+                     release_blocking=not file_persistence_complete,
                      non_blocking_reason=(
                          "" if file_persistence_complete
                          else f"PERSISTENCE_{persistence_status}"
