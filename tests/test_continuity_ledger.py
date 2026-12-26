@@ -183,3 +183,39 @@ def test_update_preserves_omitted_fields_and_accumulates_evidence(tmp_path):
     assert second["record"]["blockers"] == []
     assert second["record"]["evidence_refs"] == ["evidence-1", "evidence-2"]
     assert second["record"]["last_confirmed_state"] == {"stage": "peer-recovered"}
+
+
+def test_recover_paginates_without_silently_omitting_open_records(tmp_path):
+    ledger = ContinuityLedger(RegenerativeMemory(persist_path=str(tmp_path / "memory.json")))
+    for index in range(3):
+        ledger.record(_record(record_id=f"task-page-{index}"))
+
+    first = ledger.recover(
+        scope_user="scope-user-a",
+        scope_agent="SOUL.N07",
+        limit=2,
+        offset=0,
+    )
+    second = ledger.recover(
+        scope_user="scope-user-a",
+        scope_agent="SOUL.N07",
+        limit=2,
+        offset=first["next_offset"],
+    )
+
+    assert first["total_count"] == 3
+    assert first["recovered_count"] == 2
+    assert first["truncated"] is True
+    assert first["next_offset"] == 2
+    assert second["total_count"] == 3
+    assert second["recovered_count"] == 1
+    assert second["truncated"] is False
+    assert second["next_offset"] is None
+    assert len({item["record_id"] for item in first["records"] + second["records"]}) == 3
+
+
+def test_recover_rejects_boolean_offset(tmp_path):
+    ledger = ContinuityLedger(RegenerativeMemory(persist_path=str(tmp_path / "memory.json")))
+    with pytest.raises(ContinuityLedgerError) as exc:
+        ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07", offset=True)
+    assert exc.value.code == "CONTINUITY_OFFSET_INVALID"
