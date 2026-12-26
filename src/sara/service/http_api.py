@@ -315,6 +315,9 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 raw_offset = body.get("offset", 0)
                 if not isinstance(raw_offset, int) or isinstance(raw_offset, bool):
                     raise SaraAPIError(422, "CONTINUITY_OFFSET_INVALID", "'offset' deve ser inteiro.")
+                raw_snapshot_at = body.get("snapshot_at")
+                if raw_snapshot_at is not None and not isinstance(raw_snapshot_at, str):
+                    raise SaraAPIError(422, "CONTINUITY_SNAPSHOT_INVALID", "'snapshot_at' deve ser texto ISO-8601.")
                 try:
                     result = system.components["continuity"].recover(
                         scope_user=scope_user,
@@ -323,6 +326,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         query=query,
                         limit=raw_limit,
                         offset=raw_offset,
+                        snapshot_at=raw_snapshot_at,
                     )
                 except ContinuityLedgerError as exc:
                     raise SaraAPIError(exc.status, exc.code, str(exc), exc.details) from exc
