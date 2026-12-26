@@ -148,42 +148,9 @@ class ContinuityLedger:
         record_id = self._required_text(record, "record_id", 256)
         scope_user = self._required_text(record, "scope_user", 256)
         scope_agent = self._required_text(record, "scope_agent", 128)
-        title = self._required_text(record, "title", 1024)
-        source = self._required_text(record, "source", 512)
-        next_action = self._required_text(record, "next_action", 2048)
-        completion_condition = self._required_text(record, "completion_condition", 2048)
-        status = str(record.get("status", "OPEN")).strip().upper()
-        if status not in VALID_STATUSES:
-            raise ContinuityLedgerError("CONTINUITY_STATUS_INVALID", f"Unsupported continuity status: {status}.")
-
-        evidence_refs = self._string_list(record, "evidence_refs")
-        dependencies = self._string_list(record, "dependencies")
-        blockers = self._string_list(record, "blockers")
-        closure_evidence = self._string_list(record, "closure_evidence")
-        closed_by = str(record.get("closed_by", "")).strip()
-        reopen_reason = str(record.get("reopen_reason", "")).strip()
-        if status in CLOSED_STATUSES and (not closure_evidence or not closed_by):
-            raise ContinuityLedgerError(
-                "CONTINUITY_CLOSURE_EVIDENCE_REQUIRED",
-                "COMPLETED/CANCELLED requires closure_evidence and closed_by.",
-            )
-
-        if "last_confirmed_state" not in record:
-            raise ContinuityLedgerError(
-                "CONTINUITY_LAST_STATE_REQUIRED",
-                "last_confirmed_state must be supplied explicitly; use null only when no state has been observed.",
-            )
-        last_state = record.get("last_confirmed_state")
-        try:
-            json.dumps(last_state, ensure_ascii=False)
-        except (TypeError, ValueError) as exc:
-            raise ContinuityLedgerError(
-                "CONTINUITY_LAST_STATE_NOT_JSON",
-                "last_confirmed_state must be JSON-serializable.",
-            ) from exc
-
-        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         key = (scope_user, scope_agent, record_id)
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
         with self._lock:
             persistence = self._memory.describe()
             if require_durable and not persistence.get("persistence_enabled"):
@@ -196,11 +163,80 @@ class ContinuityLedger:
 
             latest = self._latest_records().get(key)
             previous = latest[1] if latest else None
-            if previous and previous.get("status") in CLOSED_STATUSES and status not in CLOSED_STATUSES and not reopen_reason:
+
+            def text_value(field: str, limit: int) -> str:
+                if field in record:
+                    return self._required_text(record, field, limit)
+                if previous and isinstance(previous.get(field), str) and previous[field].strip():
+                    return previous[field]
+                return self._required_text(record, field, limit)
+
+            title = text_value("title", 1024)
+            source = text_value("source", 512)
+            next_action = text_value("next_action", 2048)
+            completion_condition = text_value("completion_condition", 2048)
+
+            status = str(record.get("status", previous.get("status", "OPEN") if previous else "OPEN")).strip().upper()
+            if status not in VALID_STATUSES:
+                raise ContinuityLedgerError("CONTINUITY_STATUS_INVALID", f"Unsupported continuity status: {status}.")
+
+            if "last_confirmed_state" in record:
+                last_state = record.get("last_confirmed_state")
+            elif previous:
+                last_state = copy.deepcopy(previous.get("last_confirmed_state"))
+            else:
+                raise ContinuityLedgerError(
+                    "CONTINUITY_LAST_STATE_REQUIRED",
+                    "last_confirmed_state must be supplied explicitly; use null only when no state has been observed.",
+                )
+            try:
+                json.dumps(last_state, ensure_ascii=False)
+            except (TypeError, ValueError) as exc:
+                raise ContinuityLedgerError(
+                    "CONTINUITY_LAST_STATE_NOT_JSON",
+                    "last_confirmed_state must be JSON-serializable.",
+                ) from exc
+
+            def list_value(field: str, *, cumulative: bool = False) -> list[str]:
+                incoming = self._string_list(record, field) if field in record else []
+                prior = list(previous.get(field, [])) if previous else []
+                if cumulative:
+                    return list(dict.fromkeys(prior + incoming))
+                return incoming if field in record else prior
+
+            evidence_refs = list_value("evidence_refs", cumulative=True)
+            dependencies = list_value("dependencies")
+            blockers = list_value("blockers")
+            closure_evidence = list_value("closure_evidence", cumulative=True)
+
+            closed_by = str(record.get("closed_by", previous.get("closed_by", "") if previous else "")).strip()
+            reopen_reason = str(record.get("reopen_reason", "")).strip()
+            if status in CLOSED_STATUSES and (not closure_evidence or not closed_by):
+                raise ContinuityLedgerError(
+                    "CONTINUITY_CLOSURE_EVIDENCE_REQUIRED",
+                    "COMPLETED/CANCELLED requires closure_evidence and closed_by.",
+                )
+            if previous and previous.get("status") in CLOSED_STATUSES and status != previous.get("status") and not reopen_reason:
                 raise ContinuityLedgerError(
                     "CONTINUITY_REOPEN_REASON_REQUIRED",
-                    "Reopening a closed record requires an explicit reopen_reason.",
+                    "Changing a closed record requires an explicit reopen_reason.",
                 )
+
+            def optional_text(field: str) -> str | None:
+                if field in record:
+                    value = record.get(field)
+                    if value is None:
+                        return None
+                    if not isinstance(value, str):
+                        raise ContinuityLedgerError(
+                            f"CONTINUITY_{field.upper()}_INVALID",
+                            f"'{field}' must be a string or null.",
+                        )
+                    return value.strip() or None
+                if previous:
+                    return previous.get(field)
+                return None
+
             revision = int(previous.get("revision", 0)) + 1 if previous else 1
             created_at = previous.get("created_at") if previous else now
             state = {
@@ -213,8 +249,8 @@ class ContinuityLedger:
                 "title": title,
                 "status": status,
                 "source": source,
-                "source_ref": str(record.get("source_ref", "")).strip() or None,
-                "correlation_id": str(record.get("correlation_id", "")).strip() or None,
+                "source_ref": optional_text("source_ref"),
+                "correlation_id": optional_text("correlation_id"),
                 "last_confirmed_state": copy.deepcopy(last_state),
                 "evidence_refs": evidence_refs,
                 "dependencies": dependencies,
@@ -224,7 +260,10 @@ class ContinuityLedger:
                 "closure_evidence": closure_evidence,
                 "closed_by": closed_by or None,
                 "reopen_reason": reopen_reason or None,
-                "created_by": str(record.get("created_by", scope_agent)).strip() or scope_agent,
+                "created_by": (
+                    str(record.get("created_by", previous.get("created_by", scope_agent) if previous else scope_agent)).strip()
+                    or scope_agent
+                ),
                 "updated_by": str(record.get("updated_by", scope_agent)).strip() or scope_agent,
                 "created_at": created_at,
                 "updated_at": now,
