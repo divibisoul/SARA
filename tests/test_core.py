@@ -177,6 +177,10 @@ def test_loop_convergencia_com_entrada_limpa(components):
     assert report.rollback_performed is False
     assert report.execution_report["trace_integrity"] is None
     assert report.execution_report["trace_integrity_state"] == "UNMEASURABLE_NOT_CONFIGURED"
+    persistence = report.cycles[0]["phases"]["persistence"]
+    assert persistence["persistence_status"] == "PENDING_INFRASTRUCTURE"
+    assert persistence["blocking"] is False
+    assert persistence["release_blocking"] is True
 
 
 def test_loop_rollback_por_etr(components):
