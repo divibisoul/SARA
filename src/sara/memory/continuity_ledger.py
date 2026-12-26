@@ -104,7 +104,11 @@ class ContinuityLedger:
             result.append(item.strip())
         return result
 
-    def _latest_records(self) -> dict[tuple[str, str, str], tuple[Any, dict[str, Any]]]:
+    def _latest_records(
+        self,
+        *,
+        snapshot_at: str | None = None,
+    ) -> dict[tuple[str, str, str], tuple[Any, dict[str, Any]]]:
         latest: dict[tuple[str, str, str], tuple[Any, dict[str, Any]]] = {}
         for version in self._memory.trail():
             if not version.label.startswith("continuity:"):
@@ -117,6 +121,10 @@ class ContinuityLedger:
                     details={"version_id": version.id},
                 )
             state = version.state
+            if snapshot_at is not None:
+                updated_at = state.get("updated_at") if isinstance(state, dict) else None
+                if not isinstance(updated_at, str) or updated_at > snapshot_at:
+                    continue
             if not isinstance(state, dict) or state.get("schema_version") != SCHEMA_VERSION:
                 raise ContinuityLedgerError(
                     "CONTINUITY_RECORD_CORRUPT",
@@ -325,6 +333,7 @@ class ContinuityLedger:
         query: str = "",
         limit: int = 100,
         offset: int = 0,
+        snapshot_at: str | None = None,
     ) -> dict[str, Any]:
         scope_user = str(scope_user).strip()
         scope_agent = str(scope_agent).strip()
@@ -338,8 +347,20 @@ class ContinuityLedger:
         if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
             raise ContinuityLedgerError("CONTINUITY_OFFSET_INVALID", "offset must be a non-negative integer.")
         query = str(query).strip().casefold()
+        if snapshot_at is None:
+            snapshot = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        else:
+            if not isinstance(snapshot_at, str) or not snapshot_at.strip():
+                raise ContinuityLedgerError("CONTINUITY_SNAPSHOT_INVALID", "snapshot_at must be an ISO-8601 timestamp.")
+            try:
+                parsed_snapshot = datetime.fromisoformat(snapshot_at.strip().replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ContinuityLedgerError("CONTINUITY_SNAPSHOT_INVALID", "snapshot_at must be an ISO-8601 timestamp.") from exc
+            if parsed_snapshot.tzinfo is None:
+                raise ContinuityLedgerError("CONTINUITY_SNAPSHOT_INVALID", "snapshot_at must include a timezone.")
+            snapshot = parsed_snapshot.astimezone(UTC).isoformat().replace("+00:00", "Z")
         with self._lock:
-            latest = self._latest_records()
+            latest = self._latest_records(snapshot_at=snapshot)
             records = []
             for (user_scope, agent_scope, _), (_, state) in latest.items():
                 if user_scope != scope_user or agent_scope != scope_agent:
@@ -371,6 +392,7 @@ class ContinuityLedger:
                 "total_count": len(records),
                 "offset": page_offset,
                 "limit": int(limit),
+                "snapshot_at": snapshot,
                 "truncated": truncated,
                 "next_offset": next_offset if truncated else None,
                 "integrity_verified": True,
