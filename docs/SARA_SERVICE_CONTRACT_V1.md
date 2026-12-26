@@ -92,3 +92,18 @@ Os frontends consomem principalmente `/v1/cycle`, podendo consultar `/v1/audit`,
 ## Estado de infraestrutura externa
 
 IPFS, sandbox isolado, crawlers/scanners externos, APIs jurídicas externas e Transystem externo não são fingidos como ativos. Seus contratos permanecem no inventário e a ativação é bloqueante/explicitamente reportada quando necessária.
+
+
+---
+
+## Continuity and anti-forgetting operations
+
+SARA exposes a scoped, append-only continuity ledger over its existing RegenerativeMemory authority. The detailed contract, record schema, endpoints, durability states and acceptance evidence are maintained in [SARA Continuity Ledger v1.0.0](SARA_CONTINUITY_LEDGER_V1.md).
+
+- `sara.continuity.record@1.0.0`: append a revision with stable identity, scope, provenance, last confirmed state, evidence, dependencies, blockers, next action and closure condition.
+- `sara.continuity.recover@1.0.0`: recover the latest open records for an exact user/agent scope and verify integrity before returning them.
+- `sara.continuity.status@1.0.0`: inspect aggregate coverage and storage/durability state without exposing record contents.
+
+The ledger does not create a second memory store. Durable writes require `SARA_MEMORY_PERSIST_PATH`; otherwise durable record creation fails closed. Process-local writes are possible only when explicitly requested and are always labelled non-durable. N07 remains the consumer/orchestrator; SARA retains memory, integrity and provenance ownership.
+
+**Implementation state:** feature branch only; API, unit tests and HTTP tests added. Automatic N07 preflight invocation, production deployment, process-restart verification and cross-nucleus end-to-end recovery remain pending.
