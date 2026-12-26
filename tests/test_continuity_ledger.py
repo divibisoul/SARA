@@ -153,6 +153,12 @@ def test_update_preserves_omitted_fields_and_accumulates_evidence(tmp_path):
         blockers=["waiting-for-peer"],
         source_ref="source-ref-1",
         correlation_id="correlation-1",
+        relation_id="relation-user-agent-field-1",
+        relation_context={
+            "participants": ["scope-user-a", "SOUL.N07"],
+            "field_snapshot": {"peers": ["N01", "N02"]},
+            "fruit": "shared understanding",
+        },
     ))
     second = ledger.record({
         "record_id": "task-ccro-001",
@@ -170,6 +176,8 @@ def test_update_preserves_omitted_fields_and_accumulates_evidence(tmp_path):
     assert second["record"]["source"] == first["record"]["source"]
     assert second["record"]["source_ref"] == "source-ref-1"
     assert second["record"]["correlation_id"] == "correlation-1"
+    assert second["record"]["relation_id"] == "relation-user-agent-field-1"
+    assert second["record"]["relation_context"] == first["record"]["relation_context"]
     assert second["record"]["completion_condition"] == first["record"]["completion_condition"]
     assert second["record"]["dependencies"] == ["dependency-1"]
     assert second["record"]["blockers"] == []
