@@ -32,7 +32,7 @@ Optional fields include `source_ref`, `correlation_id`, `status`, `evidence_refs
 
 Supported statuses: `OPEN`, `IN_PROGRESS`, `BLOCKED`, `WAITING`, `COMPLETED`, `CANCELLED`.
 
-Every update appends a new revision with `revision`, `previous_version_id`, `created_at` and `updated_at`. Prior revisions remain in RegenerativeMemory. A task is not closed merely because it is absent from a recovery result. `COMPLETED` and `CANCELLED` require non-empty `closure_evidence` and `closed_by`; reopening a closed task requires `reopen_reason`.
+Every update appends a new revision with `revision`, `previous_version_id`, `created_at` and `updated_at`. Prior revisions remain in RegenerativeMemory. Fields omitted from an update inherit the previous revision rather than being silently erased; `evidence_refs` and `closure_evidence` accumulate, while `dependencies` and `blockers` change only when explicitly supplied (an explicit empty array clears them). A task is not closed merely because it is absent from a recovery result. `COMPLETED` and `CANCELLED` require non-empty `closure_evidence` and `closed_by`; reopening a closed task requires `reopen_reason`.
 
 ## Endpoints
 
