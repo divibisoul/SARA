@@ -703,7 +703,8 @@ class RegenerativeLoop:
                 module: str, success: bool, **info: Any) -> None:
         """Registra evidência sem colidir com um campo de informação chamado ok."""
         info.setdefault("canonical_phase", True)
-        iteration = ctx.flags.get("cycle_iteration")
+        flags = getattr(ctx, "flags", None)
+        iteration = flags.get("cycle_iteration") if isinstance(flags, dict) else None
         if iteration is not None:
             info.setdefault("iteration", iteration)
         ctx.record(phase.value, module, success, **info)
