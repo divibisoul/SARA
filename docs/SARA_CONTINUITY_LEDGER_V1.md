@@ -21,6 +21,8 @@ A record is a JSON object with these required fields:
 - `scope_user`: opaque user/tenant scope; required to prevent cross-user recovery;
 - `scope_agent`: agent or SOUL component scope;
 - `title`: human-readable task identity;
+
+**Security boundary:** scope filtering is logical partitioning, not authentication or authorization. N07 must derive `scope_user` from a trusted authenticated principal before enabling automatic preflight in a multi-user deployment. A raw client-supplied metadata value is not proof of identity.
 - `source`: provenance origin;
 - `last_confirmed_state`: explicit last-known state; use JSON null only when no state has been observed;
 - `next_action`: next verifiable action;
