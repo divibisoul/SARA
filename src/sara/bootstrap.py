@@ -228,7 +228,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
         trinity=trinity_eru,
     )
     candidates = [
-        prov, dna, temporal, memory, continuity, working_memory, lexical_retrieval, rollback, trace,
+        prov, dna, temporal, memory, working_memory, lexical_retrieval, rollback, trace,
         ara, ara_extended, identity, ubuntu, buen, etr, etr_extended,
         safe_sandbox, itr, itr_extended, filters,
         legal_compliance, legal_ai, committee, radar, governed,
