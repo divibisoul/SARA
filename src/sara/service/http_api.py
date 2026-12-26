@@ -309,14 +309,16 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 query = body.get("query", "")
                 if not isinstance(query, str):
                     raise SaraAPIError(422, "CONTINUITY_QUERY_MUST_BE_STRING", "'query' deve ser string.")
+                raw_limit = body.get("limit", 100)
+                if not isinstance(raw_limit, int) or isinstance(raw_limit, bool):
+                    raise SaraAPIError(422, "CONTINUITY_LIMIT_INVALID", "'limit' deve ser inteiro.")
                 try:
-                    limit = int(body.get("limit", 100))
                     result = system.components["continuity"].recover(
                         scope_user=scope_user,
                         scope_agent=scope_agent,
                         include_closed=include_closed,
                         query=query,
-                        limit=limit,
+                        limit=raw_limit,
                     )
                 except ContinuityLedgerError as exc:
                     raise SaraAPIError(exc.status, exc.code, str(exc), exc.details) from exc
