@@ -1,7 +1,7 @@
 # SARA Continuity Ledger v1.0.0
 
 **Authority:** SARA `RegenerativeMemory`  
-**Module:** `ContinuityLedger`  
+**Component:** `ContinuityLedger` (service view over `RegenerativeMemory`; not a separate cycle module)  
 **Operations:** `sara.continuity.record@1.0.0`, `sara.continuity.recover@1.0.0`, `sara.continuity.status@1.0.0`  
 **State:** implemented on `feat/sara-continuity-ledger-20261226`; not merged or deployed.
 
@@ -9,7 +9,7 @@
 
 The ledger preserves unfinished work, prior decisions, relationships, dependencies, evidence and next actions so a new request or context transition does not silently erase an earlier responsibility.
 
-It is not a second memory database. Every revision is appended to the existing SARA `RegenerativeMemory` version trail using a `continuity:<record_id>:<revision>` label. The ledger is a scoped task view over that canonical store. It does not replace TemporalVectorDB, DecisionTrace, ProvenanceTracker, RGO, or the SARA regeneration authorities.
+It is not a second memory database or an additional cycle participant. Every revision is appended to the existing SARA `RegenerativeMemory` version trail using a `continuity:<record_id>:<revision>` label. The ledger is a scoped service view over that canonical store and is deliberately not added as a separate ModuleRegistry/VagusBus participant, so it cannot perturb the regenerative cycle topology. It does not replace TemporalVectorDB, DecisionTrace, ProvenanceTracker, RGO, or the SARA regeneration authorities.
 
 N07 is a consumer and coordinator. It supplies stable task identity and scope, calls recovery before beginning compatible work, records checkpoints after meaningful changes, and preserves returned evidence. N07 does not become the owner of SARA's memory.
 
