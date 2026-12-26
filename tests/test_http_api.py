@@ -247,3 +247,104 @@ def test_grce_hooks_execute_real_trinity_and_return_all_hook_evidence():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_continuity_operations_are_discoverable_and_report_durability():
+    server, _ = _start_server()
+    try:
+        status, payload = _request(
+            server, "/v1/capabilities", token="test-token-123456789"
+        )
+        assert status == 200
+        assert "sara.continuity.record@1.0.0" in payload["operations"]
+        assert "sara.continuity.recover@1.0.0" in payload["operations"]
+        assert "sara.continuity.status@1.0.0" in payload["operations"]
+        assert payload["memory_layers"]["continuity"]["source_of_truth"] == "SARA.RegenerativeMemory"
+
+        status, status_payload = _request(
+            server, "/v1/continuity/status", token="test-token-123456789"
+        )
+        assert status == 200
+        assert status_payload["continuity"]["durability_state"] == "PROCESS_LOCAL_NOT_DURABLE"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_continuity_record_fails_closed_without_persistent_memory(monkeypatch):
+    monkeypatch.delenv("SARA_MEMORY_PERSIST_PATH", raising=False)
+    server, _ = _start_server()
+    try:
+        status, payload = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": {
+                "record_id": "http-task-001",
+                "scope_user": "scope-http-user",
+                "scope_agent": "SOUL.N07",
+                "title": "Recover pending work",
+                "source": "http-test",
+                "last_confirmed_state": {"stage": "before"},
+                "next_action": "recover task",
+                "completion_condition": "task recovered",
+            }},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-001",
+        )
+        assert status == 503
+        assert payload["error"]["code"] == "CONTINUITY_PERSISTENCE_NOT_CONFIGURED"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_continuity_record_and_recover_use_persistent_sara_memory(monkeypatch, tmp_path):
+    memory_path = tmp_path / "continuity-memory.json"
+    monkeypatch.setenv("SARA_MEMORY_PERSIST_PATH", str(memory_path))
+    server, _ = _start_server()
+    try:
+        record = {
+            "record_id": "http-task-002",
+            "scope_user": "scope-http-user",
+            "scope_agent": "SOUL.N07",
+            "title": "Continue federated field integration",
+            "status": "OPEN",
+            "source": "http-test",
+            "source_ref": "test://continuity",
+            "last_confirmed_state": {"stage": "field-discovery"},
+            "evidence_refs": ["test://field-discovery"],
+            "dependencies": ["SARA continuity"],
+            "blockers": [],
+            "next_action": "connect N07 proxy",
+            "completion_condition": "recovery verified",
+        }
+        status, stored = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": record},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-002",
+        )
+        assert status == 200
+        assert stored["record"]["revision"] == 1
+        assert stored["durability_state"] == "FILE_PERSISTED_NOT_RESTART_VERIFIED"
+        assert memory_path.exists()
+
+        status, recovered = _request(
+            server,
+            "/v1/continuity/recover",
+            method="POST",
+            body={"scope_user": "scope-http-user", "scope_agent": "SOUL.N07"},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-recover-002",
+        )
+        assert status == 200
+        assert recovered["correlation_id"] == "corr-continuity-recover-002"
+        assert recovered["recovered_count"] == 1
+        assert recovered["records"][0]["record_id"] == "http-task-002"
+        assert recovered["integrity_verified"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
