@@ -312,6 +312,9 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 raw_limit = body.get("limit", 100)
                 if not isinstance(raw_limit, int) or isinstance(raw_limit, bool):
                     raise SaraAPIError(422, "CONTINUITY_LIMIT_INVALID", "'limit' deve ser inteiro.")
+                raw_offset = body.get("offset", 0)
+                if not isinstance(raw_offset, int) or isinstance(raw_offset, bool):
+                    raise SaraAPIError(422, "CONTINUITY_OFFSET_INVALID", "'offset' deve ser inteiro.")
                 try:
                     result = system.components["continuity"].recover(
                         scope_user=scope_user,
@@ -319,6 +322,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         include_closed=include_closed,
                         query=query,
                         limit=raw_limit,
+                        offset=raw_offset,
                     )
                 except ContinuityLedgerError as exc:
                     raise SaraAPIError(exc.status, exc.code, str(exc), exc.details) from exc
