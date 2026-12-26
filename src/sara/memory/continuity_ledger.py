@@ -324,6 +324,7 @@ class ContinuityLedger:
         include_closed: bool = False,
         query: str = "",
         limit: int = 100,
+        offset: int = 0,
     ) -> dict[str, Any]:
         scope_user = str(scope_user).strip()
         scope_agent = str(scope_agent).strip()
@@ -334,6 +335,8 @@ class ContinuityLedger:
             )
         if not 1 <= int(limit) <= 100:
             raise ContinuityLedgerError("CONTINUITY_LIMIT_INVALID", "limit must be between 1 and 100.")
+        if isinstance(offset, bool) or int(offset) < 0:
+            raise ContinuityLedgerError("CONTINUITY_OFFSET_INVALID", "offset must be a non-negative integer.")
         query = str(query).strip().casefold()
         with self._lock:
             latest = self._latest_records()
@@ -355,13 +358,21 @@ class ContinuityLedger:
                         continue
                 records.append(state)
             records.sort(key=lambda item: (item.get("updated_at", ""), item.get("record_id", "")), reverse=True)
-            selected = records[:int(limit)]
+            page_offset = int(offset)
+            selected = records[page_offset:page_offset + int(limit)]
+            next_offset = page_offset + len(selected)
+            truncated = next_offset < len(records)
             persistence = self._memory.describe()
             return {
                 "operation": "sara.continuity.recover",
                 "scope": {"scope_user": scope_user, "scope_agent": scope_agent},
                 "records": selected,
                 "recovered_count": len(selected),
+                "total_count": len(records),
+                "offset": page_offset,
+                "limit": int(limit),
+                "truncated": truncated,
+                "next_offset": next_offset if truncated else None,
                 "integrity_verified": True,
                 "durability_state": "FILE_BACKED_LOADED_NOT_RESTART_VERIFIED" if persistence.get("persistence_enabled") and self._loaded_from_persistent_store else (
                     "FILE_BACKED_NOT_RESTART_VERIFIED" if persistence.get("persistence_enabled") else "PROCESS_LOCAL_NOT_DURABLE"
