@@ -43,7 +43,9 @@ jobs:
           python-version: '3.12'
       - name: Install project and test dependencies
         run: python -m pip install -e '.[dev]'
-      - name: Test continuity ledger, HTTP boundary and persistence
-        run: python -m pytest -q tests/test_continuity_ledger.py tests/test_http_api.py tests/test_memory_persistence.py
+      - name: Runtime self-check
+        run: python scripts/sara_selfcheck.py
+      - name: Full SARA test suite
+        run: python -m pytest -q
       - name: Compile SARA source
         run: python -m compileall -q src
