@@ -142,3 +142,36 @@ def test_last_confirmed_state_must_be_explicit(tmp_path):
     with pytest.raises(ContinuityLedgerError) as exc:
         ledger.record(record)
     assert exc.value.code == "CONTINUITY_LAST_STATE_REQUIRED"
+
+
+def test_update_preserves_omitted_fields_and_accumulates_evidence(tmp_path):
+    ledger = ContinuityLedger(RegenerativeMemory(persist_path=str(tmp_path / "memory.json")))
+    first = ledger.record(_record(
+        status="BLOCKED",
+        evidence_refs=["evidence-1"],
+        dependencies=["dependency-1"],
+        blockers=["waiting-for-peer"],
+        source_ref="source-ref-1",
+        correlation_id="correlation-1",
+    ))
+    second = ledger.record({
+        "record_id": "task-ccro-001",
+        "scope_user": "scope-user-a",
+        "scope_agent": "SOUL.N07",
+        "status": "IN_PROGRESS",
+        "last_confirmed_state": {"stage": "peer-recovered"},
+        "evidence_refs": ["evidence-2"],
+        "blockers": [],
+        "next_action": "continue after peer recovery",
+    })
+
+    assert second["record"]["revision"] == 2
+    assert second["record"]["title"] == first["record"]["title"]
+    assert second["record"]["source"] == first["record"]["source"]
+    assert second["record"]["source_ref"] == "source-ref-1"
+    assert second["record"]["correlation_id"] == "correlation-1"
+    assert second["record"]["completion_condition"] == first["record"]["completion_condition"]
+    assert second["record"]["dependencies"] == ["dependency-1"]
+    assert second["record"]["blockers"] == []
+    assert second["record"]["evidence_refs"] == ["evidence-1", "evidence-2"]
+    assert second["record"]["last_confirmed_state"] == {"stage": "peer-recovered"}
