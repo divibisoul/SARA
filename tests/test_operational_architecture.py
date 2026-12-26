@@ -33,6 +33,7 @@ def test_cycle_has_12_canonical_phases_and_evidence():
     ]
     assert all(p in phases for p in expected)
     assert report.execution_report["trace_integrity"] is True
+    assert report.execution_report["trace_integrity_state"] == "VERIFIED"
     assert report.execution_report["evidence_hash"]
 
 
