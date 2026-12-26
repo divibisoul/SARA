@@ -17,15 +17,15 @@ Extensões de integração não são novos núcleos SOUL.
 | SynergyEngine | pipeline explícito | registra estágios e executa composição real | REGENERATION | REAL |
 | RegenerativeState | estado do ciclo | máquina de estados com transições auditáveis | transversal | REAL |
 | DNA_Tags | proteção ontológica | varredura, bloqueio e registro de violações | INGESTION | REAL |
-| TemporalVectorDB | memória temporal/vetorial | persistência, consulta temporal/vetorial e integridade por registro | PERSISTENCE | REAL |
-| RegenerativeMemory | memória versionada | snapshots versionados, diff e persistência | PERSISTENCE | REAL |
+| TemporalVectorDB | memória temporal/vetorial | consulta temporal/vetorial e integridade por registro; gravação JSON somente quando configurada | PERSISTENCE | REAL LOCAL / FILE-BACKED QUANDO CONFIGURADO; restart não verificado |
+| RegenerativeMemory | memória versionada | snapshots versionados, diff e gravação JSON somente quando configurada | PERSISTENCE | REAL LOCAL / FILE-BACKED QUANDO CONFIGURADO; restart não verificado |
 | ProvenanceTracker | origem das regras | cadeia de proveniência verificável | PERSISTENCE | REAL |
 | IdentityCore | fronteiras de identidade | validação de regras identitárias e participação | IDENTITY | REAL |
-| EmergencyRollback | reversão de estado | captura imutável, restauração e cadeia verificável | SNAPSHOT | REAL |
+| EmergencyRollback | reversão de estado | captura imutável, restauração e cadeia verificável no processo atual | SNAPSHOT | REAL LOCAL / RESTART RECOVERY NÃO IMPLEMENTADO |
 | EthicalFilterChain | composição ética | múltiplos filtros e gate | VALIDATION | REAL |
 | SafeSandbox | isolamento | análise estática local; DockerIsolationBackend real quando Docker + imagem existem | EXECUTION | PARCIAL / BACKEND EXTERNO CONDICIONAL |
 | StormMonitor | observabilidade operacional | sessões, amostragem de carga e anomalias | MONITORING | REAL LOCAL |
-| DecisionTrace | trilha de decisões | cadeia hash thread-safe; IPFS separado | PERSISTENCE, MONITORING | REAL LOCAL / IPFS BLOQUEADO |
+| DecisionTrace | trilha de decisões | cadeia hash thread-safe em memória; publicação IPFS somente por chamada explícita | PERSISTENCE, MONITORING | REAL LOCAL / PUBLICAÇÃO EXTERNA NÃO AUTOMÁTICA; IPFS depende de endpoint/CLI |
 | GovernanceBackend | governança operacional | decisões, snapshots, overrides + UI HTML administrativa local autenticada | MONITORING, GOVERNANCE | REAL LOCAL |
 | QuantumCrawler | descoberta tecnológica | backends HTTP reais GitHub/HuggingFace + coleta e verificação de origem; depende de rede no runtime | GOVERNANCE | IMPLEMENTADO COM ATIVAÇÃO HTTP |
 | NeuralLens | análise de código | AST Python local + cliente GitHub remoto com ref opcional e Git blob SHA para proveniência de conteúdo | GOVERNANCE | REAL LOCAL |
@@ -39,7 +39,7 @@ Extensões de integração não são novos núcleos SOUL.
 | GovernedSARA | decisão de governança | comitê + compliance + radar | GOVERNANCE | REAL |
 | ARAForge | adaptação de manifestos | aplica restrições preservando prompt original | GOVERNANCE | REAL |
 | AssimilationReviewCommittee | quórum de assimilação | avaliadores independentes e cálculo de quórum | GOVERNANCE | REAL |
-| QuantumSnapshotSystem | snapshot meta | cópia de estado + ID + restauração | SNAPSHOT | REAL LOCAL |
+| QuantumSnapshotSystem | snapshot meta | cópia de estado + ID + restauração no processo atual | SNAPSHOT | REAL LOCAL / RESTART RECOVERY NÃO IMPLEMENTADO |
 | ERU_Engine | reversibilidade | freeze/diff estrutural + snapshots de capacidades, assinaturas e origem de métodos + evidência comportamental observada por probes; candidatos de recuperação sem reintegração automática | PERSISTENCE | REAL LOCAL |
 | TransystemSARA | assimilação externa | interface para sistemas externos e credenciais | — | BLOQUEADO POR INFRA |
 | CycleAuditor | auditoria do ciclo | verifica fases, abortos, persistência e snapshot | AUDIT, VALIDATION, MONITORING | REAL |
@@ -96,3 +96,24 @@ SARA agora possui um adapter consumidor explícito para a fronteira N07 `prefron
 - **N07 Prefrontal:** continua proprietário da admissão e do commit da decisão.
 - **SARA:** mantém ARA/ETR/ITR, ERU, memória, proveniência, rollback e governança; pode usar a evidência orbital como contexto verificável.
 - Ausência de endpoint/credencial continua **BLOCKED_INFRASTRUCTURE/UNMEASURABLE**, nunca sucesso sintético.
+
+
+## RO-CICLO-05 — persistência, recuperação e limites de durabilidade
+
+A presença de uma API de persistência, hash, snapshot ou rollback não demonstra por si só recuperação após reinício. O estado deve ser lido por camada:
+
+| Componente | Evidência disponível | Limite que deve permanecer explícito |
+|---|---|---|
+| RegenerativeMemory | JSON atômico por caminho configurado; valida hash ao carregar; teste de round-trip em nova instância | Sem SARA_MEMORY_PERSIST_PATH, permanece PROCESS_LOCAL; round-trip de teste não prova ainda reinício de processo de produção |
+| TemporalVectorDB | JSON atômico por caminho configurado; valida integridade por registro; teste de round-trip em nova instância | Sem SARA_TEMPORAL_PERSIST_PATH, permanece PROCESS_LOCAL; backend vetorial externo não deve ser presumido |
+| EmergencyRollback | snapshot e cadeia verificável no processo atual | Não há persist/load; restart recovery NÃO IMPLEMENTADO |
+| QuantumSnapshotSystem | snapshot, restore e cadeia hash em memória | Não há persist/load; restart recovery NÃO IMPLEMENTADO |
+| DecisionTrace | cadeia hash local thread-safe; publicação IPFS disponível por API/CLI quando configurada | a cadeia local não é persistência externa; publicação não é automática e deve retornar CID real |
+
+A fase PERSISTENCE do RegenerativeLoop deve registrar sucesso somente quando ambos os arquivos de RegenerativeMemory e TemporalVectorDB forem efetivamente gravados. Se nenhum caminho estiver configurado, o estado é PENDING_INFRASTRUCTURE; se apenas um gravar, o estado é PARTIAL. O armazenamento em memória continua sendo evidência válida de estado local, mas não pode ser promovido a durabilidade.
+
+A fase SNAPSHOT distingue captura bem-sucedida no processo atual de persistência recuperável. Até existir backend e teste de reinício, o estado de durabilidade é PENDING_INFRASTRUCTURE, ainda que o hash do snapshot tenha sido capturado e possa ser restaurado no mesmo processo.
+
+A publicação IPFS de DecisionTrace é operação explícita. ipfs_ready significa que a configuração/CLI pode estar disponível; não significa que qualquer entrada foi publicada. Cada publicação só pode ser classificada como externa após retorno de CID e verificação correspondente.
+
+**Estado da correção:** contrato de status e testes de regressão adicionados em branch isolada; aguardando CI e revisão. Nenhuma tabela, serviço, segundo executor ou backend externo foi criado nesta etapa.

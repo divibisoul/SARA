@@ -65,3 +65,46 @@ def test_decision_trace_ipfs_path_requires_real_endpoint():
     assert trace.verify() is True
     with __import__("pytest").raises(RuntimeError, match="IPFS_NOT_CONFIGURED"):
         trace.publish_to_ipfs(entry)
+
+
+def test_emergency_rollback_describes_process_local_only_storage():
+    rollback = EmergencyRollback()
+    description = rollback.describe()
+    assert description["storage_scope"] == "PROCESS_LOCAL"
+    assert description["durable"] is False
+    assert description["restart_recovery"] == "NOT_IMPLEMENTED"
+
+
+def test_decision_trace_ipfs_cli_publication_serializes_payload(monkeypatch):
+    import json
+    from sara.monitoring import decision_trace as decision_trace_module
+    from sara.monitoring.decision_trace import DecisionTrace
+
+    trace = DecisionTrace()
+    entry = trace.log({"event": "cli-publish", "cycle_id": "cycle-1"})
+    captured = {}
+
+    monkeypatch.delenv("SARA_IPFS_API_URL", raising=False)
+    monkeypatch.setattr(decision_trace_module.shutil, "which", lambda _name: "/usr/bin/ipfs")
+
+    class Completed:
+        returncode = 0
+        stdout = b"QmSARA-test-cid"
+        stderr = b""
+
+    def fake_run(command, *, input, capture_output, timeout, check):
+        captured["command"] = command
+        captured["input"] = input
+        captured["capture_output"] = capture_output
+        captured["timeout"] = timeout
+        captured["check"] = check
+        return Completed()
+
+    monkeypatch.setattr(decision_trace_module.subprocess, "run", fake_run)
+    cid = trace.publish_to_ipfs(entry)
+
+    assert cid == "QmSARA-test-cid"
+    payload = json.loads(captured["input"].decode("utf-8"))
+    assert payload["hash"] == entry.hash
+    assert payload["decision"] == {"event": "cli-publish", "cycle_id": "cycle-1"}
+    assert captured["command"] == ["/usr/bin/ipfs", "add", "-Q", "-"]

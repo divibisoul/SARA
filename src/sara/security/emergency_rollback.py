@@ -45,6 +45,9 @@ class EmergencyRollback:
             "status": self.STATUS.value, "role": self.ROLE.value,
             "dependencies": list(self.DEPENDENCIES),
             "phases": [p.value for p in self.CYCLE_PHASES],
+            "storage_scope": "PROCESS_LOCAL",
+            "durable": False,
+            "restart_recovery": "NOT_IMPLEMENTED",
         }
 
     def _append_chain(self, h: str) -> str:
