@@ -197,6 +197,19 @@ class ContinuityLedger:
                     "last_confirmed_state must be JSON-serializable.",
                 ) from exc
 
+            relation_context = (
+                copy.deepcopy(record.get("relation_context"))
+                if "relation_context" in record
+                else copy.deepcopy(previous.get("relation_context")) if previous else None
+            )
+            try:
+                json.dumps(relation_context, ensure_ascii=False)
+            except (TypeError, ValueError) as exc:
+                raise ContinuityLedgerError(
+                    "CONTINUITY_RELATION_CONTEXT_NOT_JSON",
+                    "relation_context must be JSON-serializable.",
+                ) from exc
+
             def list_value(field: str, *, cumulative: bool = False) -> list[str]:
                 incoming = self._string_list(record, field) if field in record else []
                 prior = list(previous.get(field, [])) if previous else []
@@ -251,6 +264,8 @@ class ContinuityLedger:
                 "source": source,
                 "source_ref": optional_text("source_ref"),
                 "correlation_id": optional_text("correlation_id"),
+                "relation_id": optional_text("relation_id"),
+                "relation_context": relation_context,
                 "last_confirmed_state": copy.deepcopy(last_state),
                 "evidence_refs": evidence_refs,
                 "dependencies": dependencies,
