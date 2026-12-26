@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from sara.memory.continuity_ledger import ContinuityLedger, ContinuityLedgerError
@@ -196,11 +198,15 @@ def test_recover_paginates_without_silently_omitting_open_records(tmp_path):
         limit=2,
         offset=0,
     )
+    snapshot_at = first["snapshot_at"]
+    time.sleep(0.002)
+    ledger.record(_record(record_id="task-created-after-snapshot"))
     second = ledger.recover(
         scope_user="scope-user-a",
         scope_agent="SOUL.N07",
         limit=2,
         offset=first["next_offset"],
+        snapshot_at=snapshot_at,
     )
 
     assert first["total_count"] == 3
@@ -211,7 +217,9 @@ def test_recover_paginates_without_silently_omitting_open_records(tmp_path):
     assert second["recovered_count"] == 1
     assert second["truncated"] is False
     assert second["next_offset"] is None
-    assert len({item["record_id"] for item in first["records"] + second["records"]}) == 3
+    recovered_ids = {item["record_id"] for item in first["records"] + second["records"]}
+    assert len(recovered_ids) == 3
+    assert "task-created-after-snapshot" not in recovered_ids
 
 
 def test_recover_rejects_boolean_offset(tmp_path):
