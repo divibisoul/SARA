@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 import urllib.request
 import urllib.error
 
@@ -364,12 +365,27 @@ def test_continuity_record_and_recover_use_persistent_sara_memory(monkeypatch, t
         assert first_page["total_count"] == 2
         assert first_page["truncated"] is True
         assert first_page["next_offset"] == 1
+        assert first_page["snapshot_at"]
+
+        time.sleep(0.002)
+        third_record = dict(record)
+        third_record["record_id"] = "http-task-004"
+        third_record["title"] = "Created after recovery snapshot"
+        status, third_stored = _request(
+            server,
+            "/v1/continuity/record",
+            method="POST",
+            body={"record": third_record},
+            token="test-token-123456789",
+            correlation_id="corr-continuity-http-004",
+        )
+        assert status == 200
 
         status, second_page = _request(
             server,
             "/v1/continuity/recover",
             method="POST",
-            body={"scope_user": "scope-http-user", "scope_agent": "SOUL.N07", "limit": 1, "offset": 1},
+            body={"scope_user": "scope-http-user", "scope_agent": "SOUL.N07", "limit": 1, "offset": 1, "snapshot_at": first_page["snapshot_at"]},
             token="test-token-123456789",
             correlation_id="corr-continuity-recover-003",
         )
@@ -379,6 +395,7 @@ def test_continuity_record_and_recover_use_persistent_sara_memory(monkeypatch, t
         assert second_page["truncated"] is False
         assert second_page["next_offset"] is None
         assert {first_page["records"][0]["record_id"], second_page["records"][0]["record_id"]} == {"http-task-002", "http-task-003"}
+        assert "http-task-004" not in {item["record_id"] for item in first_page["records"] + second_page["records"]}
         assert first_page["integrity_verified"] is True
     finally:
         server.shutdown()
