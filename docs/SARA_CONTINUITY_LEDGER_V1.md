@@ -28,7 +28,7 @@ A record is a JSON object with these required fields:
 - `next_action`: next verifiable action;
 - `completion_condition`: objective condition for closure.
 
-Optional fields include `source_ref`, `correlation_id`, `status`, `evidence_refs`, `dependencies`, `blockers`, `closure_evidence`, `closed_by`, `created_by`, `updated_by`, and `reopen_reason`.
+Optional fields include `source_ref`, `correlation_id`, `relation_id`, `relation_context`, `status`, `evidence_refs`, `dependencies`, `blockers`, `closure_evidence`, `closed_by`, `created_by`, `updated_by`, and `reopen_reason`. `scope_user` and `scope_agent` preserve the two participant scopes; `relation_id` identifies the shared relation across task revisions, while `correlation_id` identifies an individual operation/request. `relation_context` is a JSON value for the shared field, participants, peer snapshot, relational fruit and consequences. It is preserved when omitted from a later revision.
 
 Supported statuses: `OPEN`, `IN_PROGRESS`, `BLOCKED`, `WAITING`, `COMPLETED`, `CANCELLED`.
 
