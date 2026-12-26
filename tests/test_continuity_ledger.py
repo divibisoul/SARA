@@ -1,0 +1,144 @@
+import pytest
+
+from sara.memory.continuity_ledger import ContinuityLedger, ContinuityLedgerError
+from sara.memory.regenerative_memory import RegenerativeMemory
+
+
+def _record(**overrides):
+    record = {
+        "record_id": "task-ccro-001",
+        "scope_user": "scope-user-a",
+        "scope_agent": "SOUL.N07",
+        "title": "Continue federated field integration",
+        "status": "OPEN",
+        "source": "conversation",
+        "source_ref": "turn:current",
+        "correlation_id": "corr-continuity-001",
+        "last_confirmed_state": {"branch": "feat/soul-field", "stage": "discovery"},
+        "evidence_refs": ["github://pull/175"],
+        "dependencies": ["SARA continuity contract"],
+        "blockers": [],
+        "next_action": "connect SARA recovery through N07 proxy",
+        "completion_condition": "read-back and regression tests prove recovery",
+        "created_by": "SOUL.N07",
+        "updated_by": "SOUL.N07",
+    }
+    record.update(overrides)
+    return record
+
+
+def test_record_requires_durable_storage_by_default():
+    memory = RegenerativeMemory()
+    ledger = ContinuityLedger(memory)
+
+    with pytest.raises(ContinuityLedgerError, match="SARA_MEMORY_PERSIST_PATH") as exc:
+        ledger.record(_record())
+
+    assert exc.value.code == "CONTINUITY_PERSISTENCE_NOT_CONFIGURED"
+    assert memory.trail() == []
+
+
+def test_record_can_explicitly_mark_process_local_state_as_non_durable():
+    memory = RegenerativeMemory()
+    ledger = ContinuityLedger(memory)
+
+    result = ledger.record(_record(), require_durable=False)
+
+    assert result["durability_state"] == "PROCESS_LOCAL_NOT_DURABLE"
+    recovered = ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
+    assert recovered["recovered_count"] == 1
+    assert recovered["durability_state"] == "PROCESS_LOCAL_NOT_DURABLE"
+
+
+def test_append_only_revisions_recover_latest_record_without_losing_history(tmp_path):
+    path = tmp_path / "sara-memory.json"
+    memory = RegenerativeMemory(persist_path=str(path))
+    ledger = ContinuityLedger(memory)
+
+    first = ledger.record(_record())
+    second = ledger.record(_record(
+        status="IN_PROGRESS",
+        last_confirmed_state={"branch": "feat/soul-field", "stage": "sara-api"},
+        next_action="add N07 SARAProxy operations",
+        evidence_refs=["github://pull/175", "github://sara/continuity-branch"],
+    ))
+    other_scope = ledger.record(_record(
+        record_id="task-other-user",
+        scope_user="scope-user-b",
+        title="Different user's task",
+    ))
+
+    assert first["record"]["revision"] == 1
+    assert second["record"]["revision"] == 2
+    assert second["record"]["previous_version_id"] == first["version_id"]
+    assert other_scope["record"]["scope_user"] == "scope-user-b"
+    assert len(memory.trail()) == 3
+
+    recovered = ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
+    assert recovered["recovered_count"] == 1
+    assert recovered["records"][0]["record_id"] == "task-ccro-001"
+    assert recovered["records"][0]["revision"] == 2
+    assert recovered["records"][0]["status"] == "IN_PROGRESS"
+    assert recovered["integrity_verified"] is True
+    assert recovered["durability_state"] == "FILE_BACKED_NOT_RESTART_VERIFIED"
+
+
+def test_closed_record_requires_evidence_and_reopening_requires_reason(tmp_path):
+    memory = RegenerativeMemory(persist_path=str(tmp_path / "memory.json"))
+    ledger = ContinuityLedger(memory)
+
+    with pytest.raises(ContinuityLedgerError) as missing_closure:
+        ledger.record(_record(status="COMPLETED"))
+    assert missing_closure.value.code == "CONTINUITY_CLOSURE_EVIDENCE_REQUIRED"
+
+    ledger.record(_record())
+    ledger.record(_record(
+        status="COMPLETED",
+        closure_evidence=["test://acceptance-suite-pass"],
+        closed_by="SOUL.N07",
+    ))
+    with pytest.raises(ContinuityLedgerError) as missing_reopen:
+        ledger.record(_record(status="OPEN"))
+    assert missing_reopen.value.code == "CONTINUITY_REOPEN_REASON_REQUIRED"
+
+    reopened = ledger.record(_record(status="OPEN", reopen_reason="A new dependency reopened the work."))
+    assert reopened["record"]["revision"] == 3
+    assert reopened["record"]["reopen_reason"]
+
+
+def test_fresh_memory_instance_reloads_open_tasks_with_integrity(tmp_path):
+    path = tmp_path / "sara-memory.json"
+    source_memory = RegenerativeMemory(persist_path=str(path))
+    source_ledger = ContinuityLedger(source_memory)
+    source_ledger.record(_record())
+
+    restored_memory = RegenerativeMemory(persist_path=str(path))
+    assert restored_memory.load_if_configured() is True
+    restored_ledger = ContinuityLedger(restored_memory, loaded_from_persistent_store=True)
+
+    recovered = restored_ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
+    assert recovered["recovered_count"] == 1
+    assert recovered["records"][0]["record_id"] == "task-ccro-001"
+    assert recovered["loaded_from_persistent_store"] is True
+    assert recovered["durability_state"] == "FILE_BACKED_LOADED_NOT_RESTART_VERIFIED"
+
+
+def test_tampered_continuity_version_fails_closed(tmp_path):
+    memory = RegenerativeMemory(persist_path=str(tmp_path / "memory.json"))
+    ledger = ContinuityLedger(memory)
+    ledger.record(_record())
+
+    memory.trail()[0].state["title"] = "tampered"
+    with pytest.raises(ContinuityLedgerError) as exc:
+        ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
+    assert exc.value.code == "CONTINUITY_INTEGRITY_FAILED"
+
+
+def test_last_confirmed_state_must_be_explicit(tmp_path):
+    ledger = ContinuityLedger(RegenerativeMemory(persist_path=str(tmp_path / "memory.json")))
+    record = _record()
+    record.pop("last_confirmed_state")
+
+    with pytest.raises(ContinuityLedgerError) as exc:
+        ledger.record(record)
+    assert exc.value.code == "CONTINUITY_LAST_STATE_REQUIRED"
