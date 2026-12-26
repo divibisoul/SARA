@@ -77,11 +77,12 @@ Request:
   "scope_agent": "SOUL.N07",
   "include_closed": false,
   "query": "",
-  "limit": 100
+  "limit": 100,
+  "offset": 0
 }
 ```
 
-Recovery returns the latest revision per stable record ID within the exact user/agent scope. By default it returns open, in-progress, blocked and waiting tasks. Closed tasks are excluded unless `include_closed=true`. Integrity is checked across the continuity versions before any record is returned. A tampered version fails closed.
+Recovery returns the latest revision per stable record ID within the exact user/agent scope. By default it returns open, in-progress, blocked and waiting tasks. Closed tasks are excluded unless `include_closed=true`. `limit` is 1–100 and `offset` is a non-negative integer. The response includes `total_count`, `truncated` and `next_offset`; callers must continue while `truncated=true` rather than treating a page as the complete field. Integrity is checked across the continuity versions before any record is returned. A tampered version fails closed.
 
 The response states whether memory was loaded from a configured persistence path and distinguishes `PROCESS_LOCAL_NOT_DURABLE`, `FILE_BACKED_NOT_RESTART_VERIFIED`, and `FILE_BACKED_LOADED_NOT_RESTART_VERIFIED`.
 
