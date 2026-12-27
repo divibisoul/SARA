@@ -98,7 +98,7 @@ def test_canonical_sara_regenerative_loop_executes_ccro_preflight_gate():
         "promover autonomia comunitária",
         cycle_id="ccro-domain-gate-integration-test",
     )
-    steps = result.loop_report.context_steps
+    steps = result.report.context_steps
     assert any(
         step.get("module") == "CCRODomainAdapter" and step.get("ok") is True
         for step in steps
