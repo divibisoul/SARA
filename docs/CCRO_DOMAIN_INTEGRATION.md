@@ -15,7 +15,9 @@ This integration does not create a second SARA, RGO ledger, provenance store, or
 
 ## Cycle integration
 
-The canonical `RegenerativeLoop` receives `CCRODomainAdapter` during bootstrap. Before any regenerative cycle proceeds, it:
+The canonical `RegenerativeLoop` receives `CCRODomainAdapter` during bootstrap. The existing `RGOEngine` also receives the same adapter, so direct `/v1/rgo/ingest`, `/v1/rgo/trinity` and GRCE hook paths cannot bypass the CC–RO gate. Accepted RGO chain records bind the CCRO model hash and validation status into their append-only hash chain.
+
+Before any regenerative cycle proceeds, it:
 
 1. Verifies the existing SARA trace and provenance chains.
 2. Validates the packaged CC–RO model, including the recursive foundation genealogy.
