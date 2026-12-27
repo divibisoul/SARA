@@ -135,6 +135,23 @@ class CCRODomainAdapter:
             "load_error": self._load_error,
         }
 
+    def _verify_operation_integrity(self, result: dict[str, Any]) -> None:
+        trace_integrity = self._trace.verify() if self._trace is not None else None
+        provenance_integrity = (
+            self._provenance.verify_integrity()
+            if self._provenance is not None and hasattr(self._provenance, "verify_integrity")
+            else None
+        )
+        result["trace_integrity"] = trace_integrity
+        result["provenance_integrity"] = provenance_integrity
+        if trace_integrity is False or provenance_integrity is False:
+            result["valid"] = False
+            result["status"] = "BLOCKED"
+            result.setdefault("findings", []).append({
+                "code": "CCRO_RUNTIME_INTEGRITY_FAILED",
+                "message": "SARA DecisionTrace or ProvenanceTracker integrity check failed after CC–RO operation.",
+            })
+
     def validate(self, *, correlation_id: str | None = None) -> dict[str, Any]:
         correlation = correlation_id or str(uuid4())
         if not self.available:
@@ -146,6 +163,7 @@ class CCRODomainAdapter:
                 "state_mutated": False,
             }
             self._record("sara.ccro.validate", correlation, result)
+            self._verify_operation_integrity(result)
             return result
 
         validation = validate_core_model(self._model)
@@ -173,6 +191,7 @@ class CCRODomainAdapter:
                 "message": "Installed CC–RO package commit must match the immutable source pin before this capability is admitted.",
             })
         self._record("sara.ccro.validate", correlation, result)
+        self._verify_operation_integrity(result)
         return result
 
     def _contract_ready(self) -> bool:
@@ -201,6 +220,7 @@ class CCRODomainAdapter:
                 "validation_scope": "ONE_ADJACENT_EPISTEMIC_TRANSITION",
             }
         self._record("sara.ccro.transition", correlation, result)
+        self._verify_operation_integrity(result)
         return result
 
     def validate_reopening(
@@ -224,6 +244,7 @@ class CCRODomainAdapter:
                 "validation_scope": "SCOPED_REOPENING_ONLY",
             }
         self._record("sara.ccro.reopen", correlation, result)
+        self._verify_operation_integrity(result)
         return result
 
     def _record(self, operation: str, correlation_id: str, result: dict[str, Any]) -> None:
