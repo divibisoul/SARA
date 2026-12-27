@@ -152,7 +152,7 @@ class CCRODomainAdapter:
         description = self.describe()
         result = {
             "valid": bool(validation.get("valid")) and self._pin_state == "MATCH",
-            "status": "PASS" if validation.get("valid") and self._pin_state != "MISMATCH" else "BLOCKED",
+            "status": "PASS" if validation.get("valid") and self._pin_state == "MATCH" else "BLOCKED",
             "findings": list(validation.get("findings", [])),
             "counts": validation.get("counts", {}),
             "coverage_state": description["coverage_state"],
@@ -208,8 +208,8 @@ class CCRODomainAdapter:
         *, correlation_id: str | None = None,
     ) -> dict[str, Any]:
         correlation = correlation_id or str(uuid4())
-        if not self.available:
-            result = {"valid": False, "status": "BLOCKED", "reason": "CCRO_PACKAGE_UNAVAILABLE", "state_mutated": False}
+        if not self._contract_ready():
+            result = {"valid": False, "status": "BLOCKED", "reason": "CCRO_CONTRACT_NOT_READY", "state_mutated": False}
         else:
             state_machine = self._model["domain_registry"]["generation_contract"]["knowledge_state_machine"]
             validation = validate_knowledge_state_reopening(
