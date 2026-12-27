@@ -30,7 +30,7 @@ jobs:
           import json
           dist = metadata.distribution("ccro-cycle-engine")
           direct = json.loads(dist.read_text("direct_url.json"))
-          expected = "e22e9c48195397f22056f07d36bfb96b3068ac71"
+          expected = "9f28288c71d69919d7edd0ccb79f1dff914ec69f"
           actual = direct.get("vcs_info", {}).get("commit_id")
           assert actual == expected, {"expected": expected, "actual": actual}
           print({"distribution": dist.version, "commit_pin": actual})
