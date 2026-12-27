@@ -141,6 +141,10 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "/v1/trace/{cycle_id}",
                         ("persistence", "monitoring"),
                     ),
+                    "sara.ccro.describe@1.0.0": ("/v1/ccro/state", ("governance", "persistence", "monitoring")),
+                    "sara.ccro.validate@1.0.0": ("/v1/ccro/validate", ("audit", "validation", "governance", "persistence")),
+                    "sara.ccro.transition@1.0.0": ("/v1/ccro/transition", ("audit", "validation", "governance", "persistence")),
+                    "sara.ccro.reopen@1.0.0": ("/v1/ccro/reopen", ("audit", "validation", "governance", "persistence")),
                     "rgo.ingest@1.0.0": ("/v1/rgo/ingest", ("governance", "persistence", "monitoring")),
                     "rgo.state@1.0.0": ("/v1/rgo/state", ("monitoring", "persistence")),
                     "rgo.trinity.process@1.0.0": ("/v1/rgo/trinity", ("ingestion", "audit", "strategy", "ethics", "regeneration", "execution", "persistence", "monitoring")),
@@ -154,7 +158,10 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         operation=op,
                         endpoint=spec[0],
                         phases=spec[1],
-                        status="IMPLEMENTED",
+                        status=(
+                            system.components["ccro_domain"].describe().get("status", "PENDING_INFRASTRUCTURE")
+                            if op.startswith("sara.ccro.") else "IMPLEMENTED"
+                        ),
                         requires_auth=bool(SARA_OPERATIONS.get(op.split("@", 1)[0], {}).get("requires_auth", True)),
                     ).as_dict()
                     for op, spec in operation_specs.items()
@@ -174,6 +181,10 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         "sara.regenerate@1.0.0",
                         "sara.state@1.0.0",
                         "sara.trace@1.0.0",
+                        "sara.ccro.describe@1.0.0",
+                        "sara.ccro.validate@1.0.0",
+                        "sara.ccro.transition@1.0.0",
+                        "sara.ccro.reopen@1.0.0",
                         "rgo.ingest@1.0.0",
                         "rgo.state@1.0.0",
                         "rgo.trinity.process@1.0.0",
@@ -230,6 +241,12 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
             if path == "/v1/state":
                 self._json(200, system.sistema_vivo.state())
                 return
+            if path == "/v1/ccro/state":
+                adapter = system.components.get("ccro_domain")
+                if adapter is None:
+                    raise SaraAPIError(503, "CCRO_ADAPTER_UNAVAILABLE", "CCRODomainAdapter não registrado.")
+                self._json(200, adapter.describe())
+                return
             if path == "/v1/rgo/state":
                 state = system.components["rgo"].state()
                 self._json(200, state.__dict__)
@@ -264,6 +281,58 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
             body = self._body()
             if not system.ready:
                 raise SaraAPIError(503, "NOT_READY", "SARA não passou pelas invariantes de bootstrap.", system.invariant_report)
+
+            if path in {"/v1/ccro/validate", "/v1/ccro/transition", "/v1/ccro/reopen"}:
+                adapter = system.components.get("ccro_domain")
+                if adapter is None:
+                    raise SaraAPIError(503, "CCRO_ADAPTER_UNAVAILABLE", "CCRODomainAdapter não registrado.")
+                correlation = self.headers.get("X-Correlation-ID", "").strip() or str(uuid.uuid4())
+                if path == "/v1/ccro/validate":
+                    result = adapter.validate(correlation_id=correlation)
+                elif path == "/v1/ccro/transition":
+                    current_state = body.get("current_state")
+                    next_state = body.get("next_state")
+                    evidence = body.get("evidence")
+                    if not isinstance(current_state, str) or not isinstance(next_state, str) or not isinstance(evidence, dict):
+                        raise SaraAPIError(422, "CCRO_TRANSITION_INPUT_INVALID", "'current_state', 'next_state' e 'evidence' (objeto) são obrigatórios.")
+                    result = adapter.validate_transition(current_state, next_state, evidence, correlation_id=correlation)
+                else:
+                    current_state = body.get("current_state")
+                    target_state = body.get("target_state")
+                    reason = body.get("reason")
+                    provenance_refs = body.get("provenance_refs")
+                    if (
+                        not isinstance(current_state, str)
+                        or not isinstance(target_state, str)
+                        or not isinstance(reason, str) or not reason.strip()
+                        or not isinstance(provenance_refs, list)
+                        or not provenance_refs
+                        or any(not isinstance(item, str) or not item.strip() for item in provenance_refs)
+                    ):
+                        raise SaraAPIError(422, "CCRO_REOPEN_INPUT_INVALID", "'current_state', 'target_state', 'reason' e 'provenance_refs' não vazios são obrigatórios.")
+                    result = adapter.validate_reopening(
+                        current_state, target_state, reason, provenance_refs,
+                        correlation_id=correlation,
+                    )
+                if not result.get("valid"):
+                    adapter_state = adapter.describe()
+                    status = 503 if (
+                        not adapter_state.get("available")
+                        or adapter_state.get("commit_pin_state") != "MATCH"
+                    ) else 422
+                else:
+                    status = 200
+                operation = {
+                    "/v1/ccro/validate": "sara.ccro.validate",
+                    "/v1/ccro/transition": "sara.ccro.transition",
+                    "/v1/ccro/reopen": "sara.ccro.reopen",
+                }[path]
+                self._json(status, {
+                    "operation": operation,
+                    "correlation_id": correlation,
+                    "result": result,
+                })
+                return
 
             if path == "/v1/external/capability":
                 endpoint = os.getenv("SOUL_MESH_N07_URL", "").strip()
