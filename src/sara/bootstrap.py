@@ -158,7 +158,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
     aeternum_chimera = AeternumChimeraBridge(governed, eru, quantum_crawler, vagus_bus=vagus_bus)
     omega = SoulETROmegaSystem(safe_sandbox=safe_sandbox)
     mmd = omega.micro_macro
-    rgo = RGOEngine(provenance=prov, vagus_bus=vagus_bus)
+    rgo = RGOEngine(provenance=prov, vagus_bus=vagus_bus, ccro_domain=ccro_domain)
 
     def _horta_stage_sink(stage):
         return vagus_bus.publish_sync(
