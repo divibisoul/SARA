@@ -9,7 +9,7 @@ This integration does not create a second SARA, RGO ledger, provenance store, or
 ## Runtime contract
 
 - Distribution: `ccro-cycle-engine==0.7.0`
-- Immutable source commit: `e22e9c48195397f22056f07d36bfb96b3068ac71`
+- Immutable source commit: `9f28288c71d69919d7edd0ccb79f1dff914ec69f`
 - Python 3.11+: the dependency marker activates the package on Python 3.11 and later.
 - Python 3.10: the adapter remains `PENDING_INFRASTRUCTURE`; the canonical SARA loop fails closed at the CC–RO gate rather than pretending the contract is active.
 
