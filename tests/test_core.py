@@ -168,6 +168,7 @@ def _loop(components):
         components["ara"], components["etr"], components["itr"],
         components["identity"], components["memory"], components["temporal"],
         components["dna"], components["filters"], components["rollback"],
+        ccro_domain=components.get("ccro_domain"),
     )
 
 
