@@ -15,7 +15,7 @@ from uuid import uuid4
 from sara.contracts.base import CyclePhase, CycleRole, ModuleStatus
 from sara.core.provenance import Provenance
 
-CCRO_SOURCE_COMMIT = "e22e9c48195397f22056f07d36bfb96b3068ac71"
+CCRO_SOURCE_COMMIT = "9f28288c71d69919d7edd0ccb79f1dff914ec69f"
 CCRO_DISTRIBUTION = "ccro-cycle-engine"
 
 try:
