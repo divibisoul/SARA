@@ -7,7 +7,10 @@ name = "sara"
 version = "3.1.0"
 description = "Sistema de Arquitetura Regenerativa Autônoma"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24"]
+dependencies = [
+  "numpy>=1.24",
+  "ccro-cycle-engine @ git+https://github.com/divibisoul/campo-da-compreensao-regra-de-ouro.git@e22e9c48195397f22056f07d36bfb96b3068ac71 ; python_version >= '3.11'",
+]
 
 [project.optional-dependencies]
 embeddings = ["sentence-transformers>=2.2"]
