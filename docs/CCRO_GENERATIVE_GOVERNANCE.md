@@ -1,0 +1,37 @@
+# SARA — CC–RO Generative Governance Integration
+
+Status: **PROPOSED INTEGRATION CONTRACT** for the SARA adapter, RegenerativeLoop, RGO engine, DecisionTrace, and ProvenanceTracker. This document does not claim that all behaviors below are implemented.
+
+SARA remains the execution/governance owner for CC–RO domain operations. This is not a new nucleus, ledger, or competing engine.
+
+## Required behavior
+
+1. **Welcoming and provenance:** accept inputs into assessment without treating acceptance as approval. Preserve source, identity, context, and epistemic status.
+2. **Generative genealogy:** represent the path from input/absorption through candidate foundations, principles, laws, situated rules, mechanisms, manifestation, and observed fruits. Keep each transition auditable.
+3. **Localized pause:** on a failed precondition, unknown canonical source, contradiction, or invalid transition, block only the affected operation and fail closed. Do not mutate state or accept an RGO record when the CCRO gate rejects it.
+4. **Branching investigations:** allow one rule/limit to open multiple investigation records. Do not collapse all unknowns into one correction field.
+5. **Dual mechanisms:** each material change must identify both preventive/immune controls and generative/evolutionary capability.
+6. **Causal fruit graph:** distinguish generating relations from their multiple fruits; store causal links with evidence and confidence labels. Do not assert causality from correlation.
+7. **Recursive audit:** audit the gate, adapter, RGO ingestion, and their own failure modes under the same contract.
+8. **Cumulative return:** preserve historical state and provenance while allowing later evidence to revise current interpretation.
+
+## Runtime contract
+
+- The current adapter's validation and state-transition/reopen endpoints are not proof of persistent state mutation. Keep `state_mutated=false` for validation-only operations.
+- The exact CCRO dependency pin is evidence of dependency identity, not independent verification of every source blob.
+- The Python 3.10 dependency marker remains a compatibility boundary; if the dependency is absent, the CCRO capability must remain unavailable/blocked rather than silently bypassed.
+- RGO hash-chain additions must preserve legacy record verification and must not rewrite historical records.
+- Every accepted/rejected envelope must retain an auditable reason and correlation/provenance linkage.
+- Any new persistence, branch graph, or autonomous follow-up mechanism requires explicit schema, migration, concurrency, idempotency, retention, security, and recovery design plus tests before being marked implemented.
+
+## Acceptance evidence
+
+For each implementation increment, provide tests for: valid path, invalid source, missing dependency, rejected transition, duplicate/replayed input, multiple investigation branches, multiple fruits, provenance integrity, legacy RGO compatibility, concurrency/idempotency where stateful, and fail-closed behavior.
+
+Report exact test names/results. A passing unit test does not establish cross-nucleus or production operation. Status labels must remain REAL, PROPOSED, HYPOTHESIS, BLOCKED_SOURCE, or NOT_MEASURABLE as applicable.
+
+## Pause and return
+
+A blocked operation must record trigger, affected scope, preserved state, missing support, investigation branches, preventive control, generative path, verification criteria, and resume decision. It may resume only after the applicable criteria are satisfied. The pause itself is a valid state, not an error to hide.
+
+See the CCRO repository's `docs/CCRO_GENERATIVE_GOVERNANCE_AND_OPTIMIZATION.md` for the canonical shared contract.
