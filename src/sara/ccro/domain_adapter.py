@@ -78,7 +78,7 @@ class CCRODomainAdapter:
                 else "MISMATCH" if self._installed_commit
                 else "UNVERIFIED"
             )
-            if self._validation.get("valid") and self._pin_state != "MISMATCH":
+            if self._validation.get("valid") and self._pin_state == "MATCH":
                 self.STATUS = ModuleStatus.IMPLEMENTED
                 if self._provenance is not None:
                     self._provenance.register(
@@ -151,7 +151,7 @@ class CCRODomainAdapter:
         validation = validate_core_model(self._model)
         description = self.describe()
         result = {
-            "valid": bool(validation.get("valid")) and self._pin_state != "MISMATCH",
+            "valid": bool(validation.get("valid")) and self._pin_state == "MATCH",
             "status": "PASS" if validation.get("valid") and self._pin_state != "MISMATCH" else "BLOCKED",
             "findings": list(validation.get("findings", [])),
             "counts": validation.get("counts", {}),
@@ -167,21 +167,29 @@ class CCRODomainAdapter:
             "state_mutated": False,
             "validation_scope": "STRUCTURAL_CCRO_CONTRACT_ONLY; NOT_GLOBAL_SEMANTIC_VALIDATION",
         }
-        if self._pin_state == "MISMATCH":
+        if self._pin_state != "MATCH":
             result["findings"].append({
-                "code": "CCRO_DEPENDENCY_COMMIT_MISMATCH",
-                "message": "Installed CC–RO package commit differs from the pinned source commit.",
+                "code": "CCRO_DEPENDENCY_COMMIT_MISMATCH" if self._pin_state == "MISMATCH" else "CCRO_DEPENDENCY_COMMIT_UNVERIFIED",
+                "message": "Installed CC–RO package commit must match the immutable source pin before this capability is admitted.",
             })
         self._record("sara.ccro.validate", correlation, result)
         return result
+
+    def _contract_ready(self) -> bool:
+        return bool(
+            self.available
+            and self._validation
+            and self._validation.get("valid")
+            and self._pin_state == "MATCH"
+        )
 
     def validate_transition(
         self, current_state: Any, next_state: Any, evidence: Any,
         *, correlation_id: str | None = None,
     ) -> dict[str, Any]:
         correlation = correlation_id or str(uuid4())
-        if not self.available:
-            result = {"valid": False, "status": "BLOCKED", "reason": "CCRO_PACKAGE_UNAVAILABLE", "state_mutated": False}
+        if not self._contract_ready():
+            result = {"valid": False, "status": "BLOCKED", "reason": "CCRO_CONTRACT_NOT_READY", "state_mutated": False}
         else:
             state_machine = self._model["domain_registry"]["generation_contract"]["knowledge_state_machine"]
             validation = validate_knowledge_state_transition(state_machine, current_state, next_state, evidence)
