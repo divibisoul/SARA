@@ -35,3 +35,20 @@ Report exact test names/results. A passing unit test does not establish cross-nu
 A blocked operation must record trigger, affected scope, preserved state, missing support, investigation branches, preventive control, generative path, verification criteria, and resume decision. It may resume only after the applicable criteria are satisfied. The pause itself is a valid state, not an error to hide.
 
 See the CCRO repository's `docs/CCRO_GENERATIVE_GOVERNANCE_AND_OPTIMIZATION.md` for the canonical shared contract.
+
+
+## Cross-cutting addendum — perspective exchange, gap cascade and return to prior foundations
+
+**State:** proposed extension of the existing SARA-owned adapter and governance contract. It does not add a second ledger or claim deployment.  
+**Source:** current SOUL/CC–RO direction received 2026-12-28; technical synthesis, not a verbatim history export.
+
+- Preserve each perspective's identity, scope, origin, version and epistemic status. A broader perspective may absorb and extend a narrower one without erasing the narrower perspective's useful distinctions.
+- Require reciprocal assessment A→B and B→A. Record the third fruit as an identified event/artifact with provenance, findings and evidence; do not infer equivalence or validated fruit from similarity.
+- A label without definition, principles, laws, rules, mechanisms, dependencies or limits is an explicit GAP/UNKNOWN, not a completed foundation and not an error to fill by intuition.
+- Convert each gap into one or more investigation branches. Record what is known, missing, dependent, blocked by source, and measurable; connect candidate rules to laws, principles and foundations with traceable edges.
+- Every actionable result should be eligible for append-only return to affected prior rungs. Preserve historical state and source versions; update current interpretation without rewriting the past.
+- Apply the same audit to CCRODomainAdapter, direct RGO intake, RegenerativeLoop, DecisionTrace and ProvenanceTracker. A successful structural validation is not global semantic validation or history-wide application.
+- Continue to use SARA's existing trace, provenance and RGO hash-chain ownership. Do not create a competing ledger. Rejected intake must remain rejected and auditable; accepted intake must bind model hash, validation state and correlation.
+- A cycle must retain an explicit beginning, middle and end; a checkpoint in the middle is not completion. Resume only the executable next step and keep blocked scope explicit.
+
+**Acceptance:** reciprocal traces, a third identified fruit, gap/dependency graph, append-only retrospective records, direct and canonical RGO gate tests, and exact-head CI. Runtime/federation remains unclaimed until a real correlated service transaction is observed.
