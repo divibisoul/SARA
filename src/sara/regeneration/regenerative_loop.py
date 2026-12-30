@@ -148,6 +148,7 @@ class RegenerativeLoop:
 
         for idx in range(1, self._max_cycles + 1):
             state.iteration = idx
+            ctx.flags["cycle_iteration"] = idx
             state.transition(CycleState.RUNNING, f"iteration_{idx}", now_iso())
             if self._working_memory is not None:
                 self._working_memory.put("iteration_context", {
@@ -290,13 +291,19 @@ class RegenerativeLoop:
             for s in ctx.steps
         ]
 
+        trace_integrity = self._trace.verify() if self._trace is not None else None
+        trace_integrity_state = (
+            "UNMEASURABLE_NOT_CONFIGURED" if self._trace is None
+            else "VERIFIED" if trace_integrity else "FAILED"
+        )
         er = ExecutionReport(
             cycle_id=cid,
             status="CONVERGED" if report.converged else ("ROLLED_BACK" if report.rollback_performed else "ABORTED"),
             invariants=report.invariants,
             artifacts={**ctx.artifacts, "state": state.state.value,
                        "transitions": [t.__dict__ for t in state.transitions]},
-            trace_integrity=self._trace.verify() if self._trace is not None else False,
+            trace_integrity=trace_integrity,
+            trace_integrity_state=trace_integrity_state,
         )
         er.phases = [
             PhaseEvidence(s.phase, s.module, s.ok, s.info, s.ts) for s in ctx.steps
@@ -541,6 +548,11 @@ class RegenerativeLoop:
             "storage_scope": storage_scope,
             "persistence_status": persistence_status,
             "restart_recovery_status": "NOT_VERIFIED",
+            "blocking": False,
+            "release_blocking": not file_persistence_complete,
+            "non_blocking_reason": (
+                None if file_persistence_complete else f"PERSISTENCE_{persistence_status}"
+            ),
         }
         self._record(ctx, CyclePhase.PERSISTENCE, "RegenerativeMemory",
                      file_persistence_complete,
@@ -551,7 +563,13 @@ class RegenerativeLoop:
                      file_persistence_complete=file_persistence_complete,
                      storage_scope=storage_scope,
                      persistence_status=persistence_status,
-                     restart_recovery_status="NOT_VERIFIED")
+                     restart_recovery_status="NOT_VERIFIED",
+                     blocking=False,
+                     release_blocking=not file_persistence_complete,
+                     non_blocking_reason=(
+                         "" if file_persistence_complete
+                         else f"PERSISTENCE_{persistence_status}"
+                     ))
 
     def _phase_snapshot(self, ctx, cycle, idx):
         snap = self._rollback.capture(
@@ -579,8 +597,14 @@ class RegenerativeLoop:
 
     def _phase_monitoring(self, ctx, cycle):
         # Registra a fase canônica antes das integrações auxiliares.
+        trace_valid = self._trace.verify() if self._trace is not None else None
+        trace_state = (
+            "UNMEASURABLE_NOT_CONFIGURED" if self._trace is None
+            else "VERIFIED" if trace_valid else "FAILED"
+        )
         cycle["phases"]["monitoring"] = {
-            "trace_valid": self._trace.verify() if self._trace is not None else False,
+            "trace_valid": trace_valid,
+            "trace_integrity_state": trace_state,
         }
         if self._gov_backend is not None and hasattr(self._gov_backend, "register_decision"):
             self._gov_backend.register_decision({
@@ -589,7 +613,8 @@ class RegenerativeLoop:
                 "phases": list(cycle["phases"].keys()),
             })
         self._record(ctx, CyclePhase.MONITORING, "RegenerativeLoop", True,
-                     trace_valid=self._trace.verify() if self._trace is not None else False)
+                     trace_valid=trace_valid,
+                     trace_integrity_state=trace_state)
 
     def _phase_governance(self, ctx, cycle):
         meta = None
@@ -678,6 +703,10 @@ class RegenerativeLoop:
                 module: str, success: bool, **info: Any) -> None:
         """Registra evidência sem colidir com um campo de informação chamado ok."""
         info.setdefault("canonical_phase", True)
+        flags = getattr(ctx, "flags", None)
+        iteration = flags.get("cycle_iteration") if isinstance(flags, dict) else None
+        if iteration is not None:
+            info.setdefault("iteration", iteration)
         ctx.record(phase.value, module, success, **info)
 
     def history(self) -> list[LoopReport]:

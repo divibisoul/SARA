@@ -110,6 +110,7 @@ class ContinuityLedger:
         snapshot_at: str | None = None,
     ) -> dict[tuple[str, str, str], tuple[Any, dict[str, Any]]]:
         latest: dict[tuple[str, str, str], tuple[Any, dict[str, Any]]] = {}
+        ancestry: dict[tuple[str, str, str], tuple[Any, dict[str, Any]]] = {}
         for version in self._memory.trail():
             if not version.label.startswith("continuity:"):
                 continue
@@ -121,10 +122,6 @@ class ContinuityLedger:
                     details={"version_id": version.id},
                 )
             state = version.state
-            if snapshot_at is not None:
-                updated_at = state.get("updated_at") if isinstance(state, dict) else None
-                if not isinstance(updated_at, str) or updated_at > snapshot_at:
-                    continue
             if not isinstance(state, dict) or state.get("schema_version") != SCHEMA_VERSION:
                 raise ContinuityLedgerError(
                     "CONTINUITY_RECORD_CORRUPT",
@@ -144,9 +141,28 @@ class ContinuityLedger:
                     status=503,
                     details={"version_id": version.id},
                 )
-            current = latest.get(key)
-            revision = int(state.get("revision", 0))
-            if current is None or revision > int(current[1].get("revision", 0)):
+            current = ancestry.get(key)
+            revision = state.get("revision")
+            expected_revision = current[1]["revision"] + 1 if current else 1
+            expected_parent = current[0].id if current else None
+            if (type(revision) is not int or revision != expected_revision
+                    or state.get("previous_version_id") != expected_parent
+                    or version.label != f"continuity:{key[2]}:{revision}"):
+                raise ContinuityLedgerError(
+                    "CONTINUITY_GENEALOGY_INVALID",
+                    f"Continuity revision genealogy invalid at version {version.id}.",
+                    status=503, details={"version_id": version.id},
+                )
+            try:
+                updated_at = datetime.fromisoformat(state["updated_at"].replace("Z", "+00:00"))
+                if updated_at.tzinfo is None:
+                    raise ValueError("timezone required")
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
+                raise ContinuityLedgerError("CONTINUITY_RECORD_CORRUPT", "Invalid revision timestamp.", status=503) from exc
+            if current and updated_at < datetime.fromisoformat(current[1]["updated_at"].replace("Z", "+00:00")):
+                raise ContinuityLedgerError("CONTINUITY_GENEALOGY_INVALID", "Continuity revision genealogy timestamp regressed.", status=503)
+            ancestry[key] = (version, state)
+            if snapshot_at is None or updated_at <= datetime.fromisoformat(snapshot_at.replace("Z", "+00:00")):
                 latest[key] = (version, copy.deepcopy(state))
         return latest
 
@@ -157,9 +173,8 @@ class ContinuityLedger:
         scope_user = self._required_text(record, "scope_user", 256)
         scope_agent = self._required_text(record, "scope_agent", 128)
         key = (scope_user, scope_agent, record_id)
-        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
         with self._lock:
+            now = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
             persistence = self._memory.describe()
             if require_durable and not persistence.get("persistence_enabled"):
                 raise ContinuityLedgerError(
@@ -378,7 +393,7 @@ class ContinuityLedger:
                     if query not in haystack:
                         continue
                 records.append(state)
-            records.sort(key=lambda item: (item.get("updated_at", ""), item.get("record_id", "")), reverse=True)
+            records.sort(key=lambda item: (datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00")), item["record_id"]), reverse=True)
             page_offset = int(offset)
             selected = records[page_offset:page_offset + int(limit)]
             next_offset = page_offset + len(selected)

@@ -153,11 +153,26 @@ class InvariantValidator:
             "ok" if monotonic else f"observed={phase_order}",
         ))
 
-        failed_steps = [
-            f"{s.phase}:{s.module}"
-            for s in ctx.steps
-            if not s.ok and s.info.get("canonical_phase") is True
-        ]
+        failed_steps = []
+        for step in ctx.steps:
+            if step.ok or step.info.get("canonical_phase") is not True:
+                continue
+            # CycleContext accumulates evidence across iterations. Validate only
+            # the current iteration when iteration provenance is available.
+            step_iteration = step.info.get("iteration")
+            if cycle.get("idx") is not None and step_iteration is not None:
+                if step_iteration != cycle.get("idx"):
+                    continue
+            # An unsuccessful phase may be explicitly non-blocking only when
+            # it carries a concrete reason. A bare blocking=False is not enough.
+            non_blocking_reason = step.info.get("non_blocking_reason")
+            explicitly_non_blocking = (
+                step.info.get("blocking") is False
+                and isinstance(non_blocking_reason, str)
+                and bool(non_blocking_reason.strip())
+            )
+            if not explicitly_non_blocking:
+                failed_steps.append(f"{step.phase}:{step.module}")
         aborted = bool(cycle.get("aborted_at"))
         checks.append(InvariantCheck(
             "failed_step_has_abort_or_explicit_nonblocking",
