@@ -17,10 +17,10 @@ from uuid import uuid4
 from sara.contracts.base import CyclePhase, CycleRole, ModuleStatus
 from sara.core.provenance import Provenance
 
-CCRO_SOURCE_COMMIT = "46b5dcf8e64b6a5bc1203b35d51d6e3e18e81837"
+CCRO_SOURCE_COMMIT = "924ddef2bf7c1db00ec99047aec022a4c3eec0ac"
 # Independently pinned, tested offline wheel for this exact candidate tree.
 # PEP 610 archive origin is not a VCS commit; never label it MATCH.
-CCRO_WHEEL_SHA256 = "ecfe9fde5011a96ab07563dcb19a7e0ab1df1bd705a4c14738469a869e2755d6"
+CCRO_WHEEL_SHA256 = "6b83c74d00789b2690e73c1fac97069a68a4bebacb6a4f51db38e1ac1935f33d"
 CCRO_DISTRIBUTION = "ccro-cycle-engine"
 
 try:
@@ -216,6 +216,11 @@ class CCRODomainAdapter:
                 result["nested_foundations"]={"sha256":r.get("nested_foundations",{}).get("sha256"), **{k:n.get(k) for k in ("valid","identity_count","pair_count","state","infinite_execution","source_scope")}}
                 result["nested_runtime"] = self._execute_bounded_nested()
                 result["valid"] = result["valid"] and bool(n.get("valid") and result["nested_runtime"].get("valid"))
+            from ccro_cycle.sandhi_network import load_constitution, validate_constitution
+            constitution = load_constitution()
+            network = validate_constitution(constitution)
+            result["sandhi_network"] = {**network, "sha256": hashlib.sha256(json.dumps(constitution, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+            result["valid"] = result["valid"] and network["valid"]
             return result
         except Exception as exc:
             return {"valid": False, "status": "BLOCKED", "error_type": type(exc).__name__}

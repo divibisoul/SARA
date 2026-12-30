@@ -239,3 +239,9 @@ def test_nested_constitution_reaches_all_three_scales_without_mutation():
     assert proof["semantic_execution"] is False
     assert report["valid"] is True and not report["state_mutated"]
     assert trace.verify() and provenance.verify_integrity()
+
+def test_sandhi_network_constitution_gate():
+    adapter, _, _ = _adapter()
+    result=adapter._matrix_validation["sandhi_network"]
+    assert result["valid"] and result["new_count"]==24 and result["prior_count"]==33
+    assert result["scope"]=="STRUCTURAL_ONLY"
