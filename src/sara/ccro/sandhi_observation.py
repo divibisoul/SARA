@@ -38,8 +38,9 @@ def valid_text(s:Any,limit:int)->bool:return isinstance(s,str) and bool(s.strip(
 
 class SandhiObservationLedger:
     """One append-only projection over the already-owned RegenerativeMemory."""
-    def __init__(self,memory:RegenerativeMemory,review_trace=None):
+    def __init__(self,memory:RegenerativeMemory,review_trace=None,rule_cases_enabled=False):
         self.memory=memory;self.lock=threading.RLock();self.review_trace=review_trace
+        self.rule_cases_enabled=rule_cases_enabled
     @staticmethod
     def _input(origin,event_id,corr,data):
         if origin not in ORIGINS or not isinstance(event_id,str) or not REF.fullmatch(event_id) or not isinstance(corr,str) or not REF.fullmatch(corr) or not isinstance(data,dict) or len(encode(data))>4096:raise ValueError("IDENTITY_OR_BOUND")
@@ -159,7 +160,30 @@ class SandhiObservationLedger:
                 "recovery_proof":{"pause":pause,"check":check,"effect":effect},"domain_events":events,"recovery_trace":trace}
             self._verify_recovery_record(s,result["state"])
             v=self.memory.store(s,label=PREFIX+fid)
-            return self._receipt(v,s,True)
+            case_state=None
+            if self.rule_cases_enabled:
+                from sara.ccro.guarded_rule_cases import CASE_PREFIX,CASE_LIMIT,derived_cases
+                # Effects are already complete; never suppress their existing fruit
+                # because optional case metadata failed or capacity is exhausted.
+                versions=self.memory.trail()
+                if len(versions)<384 and sum(v.label.startswith(CASE_PREFIX) for v in versions)<CASE_LIMIT:
+                    try:
+                        cases=derived_cases(s)
+                    except Exception:
+                        case_state="LACUNA_CASE_DERIVATION"
+                    else:
+                        try:
+                            self.memory.store(cases,label=CASE_PREFIX+fid)
+                            case_state="LOCAL_MEASURED_CASES_RECORDED"
+                        except Exception:
+                            # Metadata write may be uncertain. Do not downgrade
+                            # the native effect or retry it; preserve its fruit.
+                            case_state="UNCONFIRMED_CASE_METADATA"
+                else:case_state="LACUNA_CASE_CAPACITY"
+            receipt=self._receipt(v,s,True)
+            if case_state is not None:
+                receipt["rule_cases_status"]=case_state if receipt["status"]=="SANDHI_COMMIT" else "UNCONFIRMED_PERSISTENCE"
+            return receipt
 
     def _receipt(self,v,s,appended):
         r=s["receipt"]
@@ -240,7 +264,13 @@ class SandhiObservationLedger:
                     return reject("BLOCKED","REVIEW_FRUIT_IDENTITY_MISMATCH")
                 # No authority to read another owner's private fact by guessing its
                 # hash; typed cohort evidence is permitted only for this fruit.
+                review_raw,case_ids=raw,[]
+                if self.rule_cases_enabled:
+                    from sara.ccro.guarded_rule_cases import review_projection
+                    review_raw,case_ids=review_projection(self.memory,raw,state)
+                projection_hash=snapshot_digest(review_raw)
                 allowed={f["id"] for _,s in records.values() if s["owner"]==origin for f in s["facts"]}
+                allowed.update(case_ids)
                 for fact in raw["facts"]:
                     if fact["id"].startswith("SANDHI-COHORT:"):
                         relation=json.loads(base64.b64decode(fact["raw_b64"],validate=True))
@@ -248,20 +278,23 @@ class SandhiObservationLedger:
                 if any(ref not in allowed for ref in self._opposite_fact_refs(request)):
                     return reject("BLOCKED","REVIEW_FACT_SCOPE_NOT_AUTHORIZED")
                 graph=create_nested_graph(r["instance_id"],"MESO" if "recovery_trace" in state else "component",origin)
-                result=assess_opposite_gate(graph,raw,request)
-                if (snapshot_digest(raw)!=snapshot or not isinstance(result,dict)
-                        or result.get("source_snapshot_sha256")!=snapshot or result.get("state_mutated") is not False
+                result=assess_opposite_gate(graph,review_raw,request)
+                if (snapshot_digest(raw)!=snapshot or snapshot_digest(review_raw)!=projection_hash or not isinstance(result,dict)
+                        or result.get("source_snapshot_sha256")!=projection_hash or result.get("state_mutated") is not False
                         or result.get("inherited") is not False or result.get("canonical_promotion") is not False
                         or result.get("external_execution_verified") is not False or result.get("runtime_activation") is not False
                         or result.get("state_evolution")!="CANDIDATA" or result.get("status") not in ("LACUNA","BLOCKED","LOCAL_RECORD_LINKAGE_VERIFIED")
                         or result.get("review_sha256")!=digest({k:value for k,value in result.items() if k!="review_sha256"})):
                     return reject("BLOCKED","REVIEW_CONTRACT_INVALID")
                 request_hash=digest(request);graph_hash=digest(graph)
-                review_id="OPPOSITE-REVIEW:"+digest([origin,fid,request_hash,snapshot,graph_hash,CCRO_SOURCE_COMMIT])
+                key=[origin,fid,request_hash,snapshot,graph_hash,CCRO_SOURCE_COMMIT]
+                if case_ids:key.append(projection_hash)
+                review_id="OPPOSITE-REVIEW:"+digest(key)
                 label=OPPOSITE_REVIEW_PREFIX+review_id
                 reply={"status":result["status"],"review":result,"review_id":review_id,
                        "review_record_appended":False,"state_mutated":False,"inherited":False,
                        "canonical_promotion":False,"external_execution_verified":False,"native_effect_replayed":False}
+                if case_ids:reply.update(canonical_source_snapshot_sha256=snapshot,review_projection_sha256=projection_hash,review_only_case_fact_count=len(case_ids))
                 trace_entry=self.review_trace.log({"event":"ccro.opposite.review","correlation_id":corr,"event_id":event_id,
                          "owner":origin,"fruit_id":fid,"review_id":review_id,"status":result["status"],
                          "review_sha256":result["review_sha256"],"source_snapshot_sha256":snapshot,"ccro_commit":CCRO_SOURCE_COMMIT})
@@ -274,6 +307,7 @@ class SandhiObservationLedger:
                 stable={"schema":"ccro.sandhi.opposite-review-memory/1","review_id":review_id,"owner":origin,
                         "fruit_id":fid,"request":request,"request_sha256":request_hash,"graph_sha256":graph_hash,
                         "source_snapshot_sha256":snapshot,"ccro_commit":CCRO_SOURCE_COMMIT,"review":result}
+                if case_ids:stable.update(review_projection_sha256=projection_hash,review_only_case_fact_ids=case_ids)
                 if existing:
                     if len(existing)!=1:raise ValueError("REVIEW_IDENTITY_CONFLICT")
                     v=existing[0];prior=v.state
