@@ -73,6 +73,10 @@ class CCRODomainAdapter:
         self._package_record_valid = False
         self._dependency_pin_valid = False
         self._matrix_model: dict[str, Any] | None = None
+        # Serialized snapshot is immutable; per-call decoded receipts never alias it.
+        self._admission_snapshot: bytes | None = None
+        self._admission_snapshot_sha: str | None = None
+        self._admission_inputs: tuple[str, str, str, str] | None = None
         self._matrix_validation: dict[str, Any] = {"valid": False, "status": "UNAVAILABLE"}
         self.STATUS = ModuleStatus.PENDING_INFRASTRUCTURE
 
@@ -80,6 +84,7 @@ class CCRODomainAdapter:
             return
 
         try:
+            initial_manifest = self._distribution_fingerprint()
             self._model = load_relational_core_model()
             canonical = json.dumps(
                 self._model, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -99,7 +104,16 @@ class CCRODomainAdapter:
             self._dependency_pin_valid = self._package_record_valid and (
                 self._pin_state == "MATCH" or (self._installed_commit is None and self._artifact_pin_state == "MATCH")
             )
+            current_manifest = self._distribution_fingerprint()
+            if initial_manifest is None or initial_manifest != current_manifest:
+                self._dependency_pin_valid = False
             if self._validation.get("valid") and self._matrix_validation.get("valid") and self._dependency_pin_valid:
+                self._admission_inputs = self._immutable_inputs(current_manifest)
+                self._admission_snapshot = self._canonical_bytes({
+                    "core": self._validation, "matrix": self._matrix_validation,
+                    "inputs": self._admission_inputs,
+                })
+                self._admission_snapshot_sha = hashlib.sha256(self._admission_snapshot).hexdigest()
                 self.STATUS = ModuleStatus.IMPLEMENTED
                 if self._provenance is not None:
                     self._provenance.register(
@@ -159,6 +173,49 @@ class CCRODomainAdapter:
             return commit, artifact, True
         except (metadata.PackageNotFoundError, json.JSONDecodeError, OSError, AttributeError, TypeError, ValueError):
             return None, None, False
+
+    @staticmethod
+    def _canonical_bytes(value: Any) -> bytes:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+    @staticmethod
+    def _distribution_fingerprint() -> str | None:
+        """Bind admitted package metadata to startup; RECORD bytes are separately checked."""
+        try:
+            dist = metadata.distribution(CCRO_DISTRIBUTION)
+            record = dist.read_text("RECORD")
+            origin = dist.read_text("direct_url.json")
+            if not record or not origin:
+                return None
+            return hashlib.sha256(CCRODomainAdapter._canonical_bytes(
+                [record, origin, str(Path(dist.locate_file("ccro_cycle/__init__.py")).resolve())]
+            )).hexdigest()
+        except (metadata.PackageNotFoundError, OSError, TypeError, ValueError):
+            return None
+
+    def _immutable_inputs(self, manifest: str) -> tuple[str, str, str, str]:
+        return (hashlib.sha256(self._canonical_bytes(self._model)).hexdigest(),
+                hashlib.sha256(self._canonical_bytes(self._matrix_model)).hexdigest(),
+                manifest, CCRO_PACKAGE_VERSION)
+
+    def _admission_input_check(self) -> str | None:
+        """Re-hash package bytes and in-memory inputs; no dynamic evidence is cached."""
+        if self._admission_snapshot is None or self._admission_inputs is None:
+            return "CCRO_IMMUTABLE_PROOF_UNAVAILABLE"
+        try:
+            current = self._read_installed_origin()
+            if current != (self._installed_commit, self._artifact_hash, True):
+                return "CCRO_DEPENDENCY_PIN_INVALID"
+            if not self._dependency_pin_valid or not (
+                current[0] == CCRO_SOURCE_COMMIT or (current[0] is None and current[1] == CCRO_WHEEL_SHA256)
+            ):
+                return "CCRO_DEPENDENCY_PIN_INVALID"
+            manifest = self._distribution_fingerprint()
+            if manifest is None or self._immutable_inputs(manifest) != self._admission_inputs:
+                return "CCRO_IMMUTABLE_PROOF_INPUT_CHANGED"
+            return None
+        except (TypeError, ValueError, OSError):
+            return "CCRO_IMMUTABLE_PROOF_INPUT_CHANGED"
 
     @staticmethod
     def _execute_bounded_nested() -> dict[str, Any]:
@@ -249,7 +306,7 @@ class CCRODomainAdapter:
             "artifact_sha256": self._artifact_hash,
             "dependency_pin_valid": self._dependency_pin_valid,
             "package_record_valid": self._package_record_valid,
-            "matrix": self._matrix_validation,
+            "matrix": json.loads(self._canonical_bytes(self._matrix_validation)),
             "model_hash_sha256": self._model_hash,
             "model_valid": bool(self._validation and self._validation.get("valid")),
             "coverage_state": recursive.get("coverage_state"),
@@ -292,14 +349,70 @@ class CCRODomainAdapter:
             self._verify_operation_integrity(result)
             return result
 
+        # Explicit audit remains a full recomputation; it does not refresh the
+        # immutable admission proof or silently accept a changed dependency.
         validation = validate_core_model(self._model)
-        self._matrix_validation = self._validate_matrix()
+        matrix = self._validate_matrix()
+        self._matrix_validation = matrix
+        reason = self._admission_input_check()
+        result = self._validation_result(validation, matrix, reason)
+        self._record("sara.ccro.validate", correlation, result)
+        self._verify_operation_integrity(result)
+        return result
+
+    def admission_validate(self, *, correlation_id: str | None = None) -> dict[str, Any]:
+        """Mesh admission: reuse only a valid structural proof, verify live evidence."""
+        correlation = correlation_id or str(uuid4())
+        reason = self._admission_input_check()
+        # Capture once to avoid re-reading a replaceable attribute between
+        # integrity check and use. The digest is the startup seal, not a newly
+        # computed assertion of authority over potentially replaced bytes.
+        payload = self._admission_snapshot
+        seal = self._admission_snapshot_sha
+        if reason is None:
+            if not isinstance(payload, bytes) or not isinstance(seal, str) or hashlib.sha256(payload).hexdigest() != seal:
+                reason = "CCRO_IMMUTABLE_PROOF_CORRUPTED"
+            else:
+                try:
+                    snapshot = json.loads(payload)
+                    if (not isinstance(snapshot, dict) or not isinstance(snapshot.get("core"), dict)
+                            or not isinstance(snapshot.get("matrix"), dict) or not isinstance(snapshot.get("inputs"), list)
+                            or snapshot["core"].get("valid") is not True or snapshot["matrix"].get("valid") is not True):
+                        reason = "CCRO_IMMUTABLE_PROOF_CORRUPTED"
+                    elif tuple(snapshot["inputs"]) != self._admission_inputs:
+                        reason = "CCRO_IMMUTABLE_PROOF_INPUT_CHANGED"
+                except (ValueError, TypeError, UnicodeError):
+                    reason = "CCRO_IMMUTABLE_PROOF_CORRUPTED"
+        if reason is not None:
+            result = {"valid": False, "status": "BLOCKED", "reason": reason,
+                      "findings": [{"code": reason, "message": "Pinned structural proof unavailable or inputs changed; explicit review required."}],
+                      "state_mutated": False}
+        else:
+            result = self._validation_result(snapshot["core"], snapshot["matrix"], None)
+            result["cache_scope"] = "IMMUTABLE_PINNED_STRUCTURAL_PROOF_ONLY"
+            result["structural_proof_sha256"] = seal
+        self._record("sara.ccro.admission", correlation, result)
+        self._verify_operation_integrity(result)
+        # For actual admission, missing live evidence is not verification.
+        # Preserve the older explicit-audit contract and injected fallback.
+        if result.get("trace_integrity") is not True or result.get("provenance_integrity") is not True:
+            result["valid"] = False
+            result["status"] = "BLOCKED"
+            result.setdefault("findings", []).append({
+                "code": "CCRO_LIVE_INTEGRITY_REQUIRED",
+                "message": "Mesh admission requires affirmative live trace and provenance verification.",
+            })
+        return result
+
+    def _validation_result(self, validation: dict[str, Any], matrix: dict[str, Any], reason: str | None) -> dict[str, Any]:
+        # No result references private mutable state or another request's proof.
+        valid = bool(validation.get("valid") and matrix.get("valid") and self._dependency_pin_valid and reason is None)
         description = self.describe()
         result = {
-            "valid": bool(validation.get("valid") and self._matrix_validation.get("valid") and self._dependency_pin_valid),
-            "status": "PASS" if validation.get("valid") and self._matrix_validation.get("valid") and self._dependency_pin_valid else "BLOCKED",
-            "findings": list(validation.get("findings", [])),
-            "counts": validation.get("counts", {}),
+            "valid": valid,
+            "status": "PASS" if valid else "BLOCKED",
+            "findings": json.loads(self._canonical_bytes(validation.get("findings", []))),
+            "counts": json.loads(self._canonical_bytes(validation.get("counts", {}))),
             "coverage_state": description["coverage_state"],
             "blocked_root_slots": description["blocked_root_slots"],
             "foundation_count": description["foundation_count"],
@@ -310,25 +423,22 @@ class CCRODomainAdapter:
             "commit_pin_state": self._pin_state,
             "artifact_pin_state": self._artifact_pin_state,
             "artifact_sha256": self._artifact_hash,
-            "dependency_pin_valid": self._dependency_pin_valid,
-            "package_record_valid": self._package_record_valid,
-            "matrix": self._matrix_validation,
+            "dependency_pin_valid": self._dependency_pin_valid and reason != "CCRO_DEPENDENCY_PIN_INVALID",
+            "package_record_valid": self._package_record_valid and reason != "CCRO_DEPENDENCY_PIN_INVALID",
+            "matrix": json.loads(self._canonical_bytes(matrix)),
             "source_ref_blob_hashes_verified_in_sara": False,
             "state_mutated": False,
             "validation_scope": "STRUCTURAL_CCRO_CONTRACT_ONLY; NOT_GLOBAL_SEMANTIC_VALIDATION",
         }
-        if not self._matrix_validation.get("valid"):
+        if not matrix.get("valid"):
             result["findings"].append({
                 "code": "CCRO_MATRIX_CONSTITUTION_INVALID",
                 "message": "Matrix, three cycles and bounded nested foundation review must pass before admission.",
             })
-        if not self._dependency_pin_valid:
-            result["findings"].append({
-                "code": "CCRO_DEPENDENCY_PIN_INVALID",
-                "message": "Installed CC–RO VCS commit or exact allowlisted wheel digest and package RECORD must pass before admission.",
-            })
-        self._record("sara.ccro.validate", correlation, result)
-        self._verify_operation_integrity(result)
+        if reason is not None or not self._dependency_pin_valid:
+            reason = reason or "CCRO_DEPENDENCY_PIN_INVALID"
+            result["reason"] = reason
+            result["findings"].append({"code": reason, "message": "Pinned immutable proof input failed; explicit review required."})
         return result
 
     def _contract_ready(self) -> bool:

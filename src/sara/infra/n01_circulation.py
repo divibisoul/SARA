@@ -22,6 +22,13 @@ class CirculationError(RuntimeError):
         self.code=code
         self.status=status
 
+def _validate_ccro_admission(domain, correlation_id):
+    # Older injected adapters keep the full-validation contract; no cached
+    # structural proof may be asserted unless the actual adapter supplies it.
+    admission = getattr(domain, "admission_validate", None)
+    return (admission if callable(admission) else domain.validate)(correlation_id=correlation_id)
+
+
 class N01CirculationReceiver:
     """Both signals use existing VagusNerveBus transport, differing consumers and effects."""
     def __init__(self,bus,trace,ccro_domain,*,clock=time.monotonic,origin="N01",targets=None):
@@ -47,9 +54,12 @@ class N01CirculationReceiver:
         if name not in self.targets or event["source_module"]!=self.origin or self._admitted.get(event["event_id"])!=(name,EVENT,event["correlation_id"]): return
         receipt={"state":"CONSUMED","consumer":TARGETS[name],"eventId":event["event_id"],"correlationId":event["correlation_id"],"scope":"PROCESS_LOCAL_SUBSCRIBER"}
         if name=="CCRODomainAdapter":
-            result=self.ccro_domain.validate(correlation_id=event["correlation_id"])
+            result=_validate_ccro_admission(self.ccro_domain,event["correlation_id"])
             if result.get("valid") is not True or result.get("state_mutated") is not False: raise CirculationError("CCRO_OBSERVATION_NOT_VALIDATED",409)
             receipt["ccro_validation"]=True
+            if result.get("cache_scope") and result.get("structural_proof_sha256"):
+                receipt["ccro_validation_scope"]=result["cache_scope"]
+                receipt["ccro_structural_proof_sha256"]=result["structural_proof_sha256"]
             receipt["scope"]="CCRO_NATIVE_VALIDATION_VIA_SARA"
         entry=self.trace.log({"kind":"soul.event.consumed","origin":self.origin,"consumer":receipt["consumer"],"cycle_id":event["correlation_id"],"event_id":event["event_id"]})
         receipt["trace_hash"]=entry.hash
@@ -160,7 +170,7 @@ class OriginCirculationV3:
         if typ==EVENT and payload.get("kind")=="ccro.sandhi.observation@1.0.0":
             allowed=target=="CCRO"
             if origin=="CCRO" and target=="SARA" and self.logical_owner_observer is not None:
-                gate=self.ccro_domain.validate(correlation_id=corr)
+                gate=_validate_ccro_admission(self.ccro_domain,corr)
                 allowed=gate.get("valid") is True and gate.get("state_mutated") is False
             if not allowed or self.fruit_observer is None:
                 receipt["sandhi"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"local_record_complete":False}
