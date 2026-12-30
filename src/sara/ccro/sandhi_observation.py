@@ -328,7 +328,7 @@ class SandhiObservationLedger:
                 graph=create_nested_graph(r["instance_id"],"MESO" if "recovery_trace" in state else "component",origin)
                 if mirror:
                     from sara.ccro.mirror_review_runtime import evaluate
-                    if "recovery_proof" not in state or not case_ids or state.get("lineage_reservation",{}).get("role")!="B":
+                    if not case_ids or (origin!="N07" and ("recovery_proof" not in state or state.get("lineage_reservation",{}).get("role")!="B")):
                         return reject("LACUNA","MIRROR_NATIVE_CASE_EVIDENCE_REQUIRED")
                     result,mirror_hash,mirror_ids=evaluate(graph,review_raw,request,state,case_ids)
                     if snapshot_digest(raw)!=snapshot or snapshot_digest(review_raw)!=projection_hash:
