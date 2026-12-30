@@ -22,7 +22,7 @@ from sara.contracts.federation import FederationIdentity, CapabilityDescriptor
 from sara.meta.soul_federation import federation_manifest, SARA_OPERATIONS
 from sara.meta.n02_external_capability import N02ExternalCapabilityAdapter
 from sara.meta.sara_outbound_mesh import SaraOutboundMesh, MeshTaskError
-from sara.infra.n01_circulation import N01CirculationReceiver, CirculationError, EVENT as N01_EVENT, CONTROL as N01_CONTROL
+from sara.infra.n01_circulation import N01CirculationReceiver, OriginCirculationV3, CirculationError, EVENT as N01_EVENT, CONTROL as N01_CONTROL
 from sara.rgo.contracts import RGOValidationError
 from sara.memory.continuity_ledger import ContinuityLedgerError
 
@@ -498,6 +498,17 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 self._json(status_code, {"operation": "mesh.probe", "probe": probe.as_dict()})
                 return
 
+            if path == "/v1/circulation/v3":
+                server=cast(SaraHTTPServer,self.server)
+                if server.origin_circulation is None or self.client_address[0]!="127.0.0.1":
+                    raise SaraAPIError(503,"CIRCULATION_DISABLED","Recepção federada desabilitada.")
+                try:
+                    result=server.origin_circulation.receive(body,self.headers.get("X-Correlation-ID",""))
+                except CirculationError as exc:
+                    raise SaraAPIError(exc.status,exc.code,"Circulação delimitada recusada.") from exc
+                self._json(200,result)
+                return
+
             if path == "/v1/vagus" and body.get("type") in (N01_EVENT,N01_CONTROL):
                 server = cast(SaraHTTPServer,self.server)
                 receiver = server.n01_circulation
@@ -710,12 +721,20 @@ class SaraHTTPServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], sara_system: SaraSystem):
         self.sara_system = sara_system
         self.n01_circulation = None
+        self.origin_circulation = None
         self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
         if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
             key=self.n01_circulation_key
             if address[0]!="127.0.0.1" or len(key.encode())<32 or key in [os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY")]:
                 raise ValueError("N01_CIRCULATION_REQUIRES_DISTINCT_KEY_LOOPBACK")
             self.n01_circulation=N01CirculationReceiver(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"])
+        if os.getenv("SOUL_ORIGIN_CIRCULATION_V3_ENABLED")=="true":
+            if address[0]!="127.0.0.1":raise ValueError("CIRCULATION_REQUIRES_LOOPBACK")
+            keys={(f"N0{i}",target):os.getenv(f"SOUL_CIRCULATION_N0{i}_{target}_KEY","") for i in range(2,8) for target in ("SARA","CCRO")}
+            keys={pair:key for pair,key in keys.items() if key}
+            excluded=[self.n01_circulation_key]+[os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY")]
+            if any(key in excluded for key in keys.values()):raise ValueError("CIRCULATION_REQUIRES_DISTINCT_KEYS")
+            if keys:self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys)
         super().__init__(address, SaraHTTPHandler)
 
 
