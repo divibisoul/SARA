@@ -11,7 +11,10 @@ grow toward distributed federation without changing existing producers.
 from __future__ import annotations
 
 import asyncio
+import copy
+import hashlib
 import inspect
+import json
 import threading
 import uuid
 from functools import wraps
@@ -68,7 +71,7 @@ class VagusNerveBus:
             binding["instrumented"] = False
             binding["runtime_binding_error"] = f"{type(exc).__name__}: {exc}"
         with self._history_lock:
-            self._modules[name] = dict(binding)
+            self._modules[name] = copy.deepcopy(binding)
         if emit:
             self.publish_sync(
                 "urn:sara:vagus",
@@ -80,7 +83,7 @@ class VagusNerveBus:
                 priority=100,
                 ttl=0,
             )
-        return dict(binding)
+        return copy.deepcopy(binding)
 
     _INSTRUMENTATION_EXCLUDE = frozenset({
         "describe", "emit_trace", "provenance", "module_bindings",
@@ -330,6 +333,7 @@ class VagusNerveBus:
             "vagus_missing_registration_evidence": missing_evidence,
             "vagus_runtime_unbound_modules": runtime_unbound,
             "vagus_non_instrumented_modules": sorted(name for name, binding in self._modules.items() if not binding.get("instrumented")),
+            "event_identity_audit": self.audit_event_identity(),
             "functional_execution": "UNMEASURABLE",
             "external_broker": "UNMEASURABLE",
         }
@@ -358,15 +362,16 @@ class VagusNerveBus:
             causation_id=causation_id, phase=phase, provenance=provenance,
         )
         await self._dispatch_async(event)
-        return dict(event)
+        return copy.deepcopy(event)
 
     async def publish_async(
         self, source: str, target: str, event_type: str, payload: dict[str, Any],
         status: str = "EXECUTE", **kwargs: Any,
     ) -> dict[str, Any]:
-        event = self._publish(source, target, event_type, payload, status, **kwargs)
-        await self._dispatch_async(event)
-        return dict(event)
+        # Historical async aliases must share the canonical optional defaults,
+        # validated envelope and isolation semantics, rather than invoke the
+        # private constructor with incomplete metadata.
+        return await self.publish(source, target, event_type, payload, status, **kwargs)
 
     async def publish_legacy_async(
         self, source: str, target: str, event_type: str, payload: dict[str, Any],
@@ -402,13 +407,13 @@ class VagusNerveBus:
             running_loop = None
 
         for callback in self._callbacks_for(event):
-            result = callback(event)
+            result = callback(copy.deepcopy(event))
             if inspect.isawaitable(result):
                 if running_loop is not None:
                     running_loop.create_task(result)
                 else:
                     asyncio.run(result)
-        return dict(event)
+        return copy.deepcopy(event)
 
     def ack(self, message_id: str, consumer: str, *, correlation_id: str | None = None) -> dict[str, Any]:
         if not message_id or not consumer:
@@ -434,18 +439,108 @@ class VagusNerveBus:
     ) -> list[dict[str, Any]]:
         if limit < 0:
             raise ValueError("limit deve ser >= 0")
+        if not limit:
+            return []
         with self._history_lock:
-            events = list(self._history)
-        filtered = [
-            event for event in events
-            if (event_type is None or event.get("event_type") == event_type)
-            and (correlation_id is None or event.get("correlation_id") == correlation_id)
-            and (target is None or event.get("target_module") == target)
-        ]
-        return [dict(event) for event in filtered[-limit:]] if limit else []
+            result = []
+            for event in reversed(self._history):
+                if ((event_type is None or event.get("event_type") == event_type)
+                        and (correlation_id is None or event.get("correlation_id") == correlation_id)
+                        and (target is None or event.get("target_module") == target)):
+                    result.append(copy.deepcopy(event))
+                    if len(result) == limit:
+                        break
+            return list(reversed(result))
 
     def get_history(self, limit: int = 50) -> list[dict[str, Any]]:
         return self.replay(limit=limit)
+
+    def audit_event_identity(self, *, limit: int = 256) -> dict[str, Any]:
+        """CC–RO: classify identity/repetition without changing recorded events.
+
+        The observed window is in-process, bounded and read-only. A repeated
+        identity never authorizes retry, deduplication, delivery or promotion.
+        CloudEvents source + id is the scoped identity; timestamps alone do
+        not distinguish otherwise equal retries. Unknown content stays unknown.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1024:
+            raise ValueError("limit must be an integer in [1, 1024]")
+        with self._history_lock:
+            count = len(self._history)
+            # Events are internally owned and not mutated after publication.
+            events = tuple(self._history[-limit:])
+        identities: dict[tuple[str, str], list[str | None]] = {}
+        invalid = 0
+        budget = 0
+
+        def is_json(value: Any, depth: int = 0) -> bool:
+            nonlocal budget
+            budget -= 1
+            if depth > 64 or budget < 0:
+                return False
+            if value is None or type(value) in (str, bool, int, float):
+                return True
+            if type(value) is list:
+                return all(is_json(item, depth + 1) for item in value)
+            if type(value) is dict:
+                return all(type(key) is str and is_json(item, depth + 1)
+                           for key, item in value.items())
+            return False
+
+        for event in events:
+            key = (event["source"], event["id"])
+            if any(type(part) is not str or not part.strip() for part in key):
+                invalid += 1
+                continue
+            budget = 20000
+            content = {k: v for k, v in event.items() if k not in ("time", "timestamp")}
+            fingerprint = None
+            try:
+                if is_json(content):
+                    encoded = json.dumps(content, sort_keys=True, allow_nan=False,
+                                         ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(encoded) <= 1024 * 1024:
+                        fingerprint = hashlib.sha256(encoded).hexdigest()
+            except (ValueError, TypeError, UnicodeError, RecursionError):
+                pass
+            identities.setdefault(key, []).append(fingerprint)
+
+        conflicts = []
+        repeated = 0
+        unknown = 0
+        for (source, ident), fingerprints in identities.items():
+            verified = {value for value in fingerprints if value is not None}
+            if None in fingerprints:
+                unknown += 1
+            if len(verified) > 1:
+                conflicts.append({"source": source, "id": ident,
+                                  "observations": len(fingerprints),
+                                  "distinct_verified_contents": len(verified)})
+            elif None not in fingerprints and len(fingerprints) > 1:
+                repeated += 1
+        complete = len(events) == count
+        if conflicts:
+            status = "IDENTITY_CONFLICT_OBSERVED"
+        elif unknown or invalid:
+            status = "CONTENT_INDETERMINATE"
+        elif repeated:
+            status = "REPETITION_OBSERVED"
+        elif not complete:
+            status = "PARTIAL_NO_CONFLICT_OBSERVED"
+        elif not events:
+            status = "EMPTY_NO_OBSERVATION"
+        else:
+            status = "NO_CONFLICT_OBSERVED"
+        return {
+            "status": status, "scope": "CURRENT_PROCESS_HISTORY_ONLY",
+            "history_event_count": count, "examined_event_count": len(events),
+            "complete_history": complete, "distinct_identity_count": len(identities),
+            "repeated_identity_count": repeated, "conflicting_identity_count": len(conflicts),
+            "indeterminate_identity_count": unknown, "invalid_identity_count": invalid,
+            "conflicts": conflicts,
+            "delivery_guarantee": "NOT_ATTESTED",
+            "automation_authorized": False,
+        }
 
     def describe(self) -> dict[str, Any]:
         with self._history_lock:
@@ -465,7 +560,7 @@ class VagusNerveBus:
 
     def module_bindings(self) -> dict[str, dict[str, Any]]:
         with self._history_lock:
-            return {name: dict(binding) for name, binding in self._modules.items()}
+            return copy.deepcopy(self._modules)
 
     def _publish(
         self, source: str, target: str, event_type: str, payload: dict[str, Any],
@@ -494,14 +589,14 @@ class VagusNerveBus:
             "type": event_type,
             "subject": target,
             "time": timestamp,
-            "data": dict(payload),
+            "data": copy.deepcopy(payload),
             # SARA legacy contract retained additively.
             "event_id": event_id,
             "timestamp": timestamp,
             "source_module": source,
             "target_module": target,
             "event_type": event_type,
-            "payload": dict(payload),
+            "payload": copy.deepcopy(payload),
             "status": status,
             "correlation_id": correlation_id,
             "trace_id": trace_id,
@@ -511,6 +606,7 @@ class VagusNerveBus:
             "priority": priority,
             "ttl": ttl,
         }
+        event = copy.deepcopy(event)
         with self._history_lock:
             self._history.append(event)
         return event
@@ -526,6 +622,6 @@ class VagusNerveBus:
 
     async def _dispatch_async(self, event: dict[str, Any]) -> None:
         for callback in self._callbacks_for(event):
-            result = callback(event)
+            result = callback(copy.deepcopy(event))
             if inspect.isawaitable(result):
                 await result
