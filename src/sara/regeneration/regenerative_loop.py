@@ -84,6 +84,7 @@ class RegenerativeLoop:
         trinity: Any = None,
         working_memory: WorkingMemory | None = None,
         vagus_bus: Any | None = None,
+        ccro_domain: Any | None = None,
     ) -> None:
         self._ara, self._etr, self._itr = ara, etr, itr
         self._identity, self._memory = identity, memory
@@ -96,6 +97,9 @@ class RegenerativeLoop:
         self._trinity = trinity
         self._working_memory = working_memory
         self._vagus_bus = vagus_bus
+        self._ccro_domain = ccro_domain
+        if ccro_domain is not None:
+            self.DEPENDENCIES = tuple(dict.fromkeys((*type(self).DEPENDENCIES, "CCRODomainAdapter")))
         self._history: list[LoopReport] = []
         self._invariants = InvariantValidator()
 
@@ -106,6 +110,11 @@ class RegenerativeLoop:
             "dependencies": list(self.DEPENDENCIES),
             "phases": [p.value for p in self.CYCLE_PHASES],
             "max_cycles": self._max_cycles,
+            "ccro_domain_gate": self._ccro_domain is not None,
+            "ccro_domain_status": (
+                self._ccro_domain.describe().get("status")
+                if self._ccro_domain is not None else "NOT_WIRED"
+            ),
         }
 
     def _preflight(self, ctx: CycleContext) -> None:
@@ -121,6 +130,26 @@ class RegenerativeLoop:
         if self._prov is not None and hasattr(self._prov, "verify_integrity"):
             if not self._prov.verify_integrity():
                 raise _Aborted("PREFLIGHT", "provenance_integrity_failed")
+        if self._ccro_domain is not None:
+            ccro_report = self._ccro_domain.validate(correlation_id=ctx.cycle_id)
+            ctx.register_artifact("ccro_domain_validation", ccro_report)
+            ctx.record(
+                CyclePhase.AUDIT.value,
+                self._ccro_domain.NAME,
+                bool(ccro_report.get("valid")),
+                status=ccro_report.get("status"),
+                coverage_state=ccro_report.get("coverage_state"),
+                blocked_root_slots=ccro_report.get("blocked_root_slots"),
+                model_hash_sha256=ccro_report.get("model_hash_sha256"),
+                validation_scope=ccro_report.get("validation_scope"),
+            )
+            if self._trace is not None and not self._trace.verify():
+                raise _Aborted("PREFLIGHT", "decision_trace_integrity_failed_after_ccro")
+            if self._prov is not None and hasattr(self._prov, "verify_integrity"):
+                if not self._prov.verify_integrity():
+                    raise _Aborted("PREFLIGHT", "provenance_integrity_failed_after_ccro")
+            if not ccro_report.get("valid"):
+                raise _Aborted("PREFLIGHT", "ccro_domain_contract_invalid")
 
     def run(self, input_text: str, cycle_id: str | None = None, federated_context: dict[str, Any] | None = None) -> LoopReport:
         cid = cycle_id or f"cycle-{now_iso()}"

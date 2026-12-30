@@ -126,6 +126,38 @@ SARA_OPERATIONS: Final[dict[str, dict]] = {
         "purpose": "inspecionar cobertura, integridade e estado de durabilidade da memória de continuidade",
         "requires_auth": True,
     },
+    "sara.ccro.describe": {
+        "version": "1.0.0",
+        "endpoint": "/v1/ccro/state",
+        "method": "GET",
+        "phases": ["governance", "persistence", "monitoring"],
+        "purpose": "consultar contrato CC–RO, cobertura e bloqueios sem inferir completude",
+        "requires_auth": True,
+    },
+    "sara.ccro.validate": {
+        "version": "1.0.0",
+        "endpoint": "/v1/ccro/validate",
+        "method": "POST",
+        "phases": ["audit", "validation", "governance", "persistence"],
+        "purpose": "validar estruturalmente o contrato CC–RO canônico e registrar evidência",
+        "requires_auth": True,
+    },
+    "sara.ccro.transition": {
+        "version": "1.0.0",
+        "endpoint": "/v1/ccro/transition",
+        "method": "POST",
+        "phases": ["audit", "validation", "governance", "persistence"],
+        "purpose": "validar transição epistemológica adjacente sem mutar estado",
+        "requires_auth": True,
+    },
+    "sara.ccro.reopen": {
+        "version": "1.0.0",
+        "endpoint": "/v1/ccro/reopen",
+        "method": "POST",
+        "phases": ["audit", "validation", "governance", "persistence"],
+        "purpose": "validar reabertura com motivo e proveniência preservando histórico append-only",
+        "requires_auth": True,
+    },
     "rgo.ingest": {
         "version": "1.0.0",
         "endpoint": "/v1/rgo/ingest",
@@ -178,7 +210,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N01",
         "host-reference-gateway / Android",
-        ("sara.capabilities", "sara.state", "sara.trace", "sara.cycle"),
+        ("sara.capabilities", "sara.state", "sara.trace", "sara.cycle", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("ConnectedRuntime", "DecisionTrace", "GovernanceBackend", "SoulETROmegaSystem", "AeternumChimeraBridge"),
         "gateway-mediated",
         "N01 expõe o ponto de entrada do SOUL; SARA adiciona auditoria, estado e rastreabilidade ao fluxo sem assumir capacidades Android.",
@@ -186,7 +218,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N02",
         "conversation / interaction",
-        ("sara.audit", "sara.cycle", "sara.regenerate", "sara.trace"),
+        ("sara.audit", "sara.cycle", "sara.regenerate", "sara.trace", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("ARA_Extended", "ETR_Extended", "ITR_Extended", "ETR_AnalysisNucleus", "ETR_RealityFilterNucleus"),
         "context-enrichment",
         "N02 pode usar SARA para transformar entrada conversacional em contexto regenerativo verificável; a geração cognitiva continua N02.",
@@ -194,7 +226,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N03",
         "perception / voice / multimodal",
-        ("sara.audit", "sara.regenerate", "sara.trace"),
+        ("sara.audit", "sara.regenerate", "sara.trace", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("ARA_Extended", "ETR_Extended", "SafeSandbox", "ETR_EntropyNucleus", "ETR_AsymmetryNucleus"),
         "content-validation",
         "N03 mantém áudio, fala e multimodalidade; SARA complementa com auditoria/regeneração do conteúdo textual ou metadados produzidos.",
@@ -202,7 +234,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N04",
         "tools / documents / artifacts",
-        ("sara.audit", "sara.regenerate", "sara.cycle", "sara.trace"),
+        ("sara.audit", "sara.regenerate", "sara.cycle", "sara.trace", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("ARA_Extended", "ETR_Extended", "LegalAI", "ProvenanceTracker", "ETR_PrioritizationNucleus", "ETR_SymbiosisHostNucleus"),
         "artifact-governance",
         "N04 pode passar contexto e resultados de ferramentas/documentos pelo ciclo SARA sem duplicar seus executores.",
@@ -210,7 +242,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N05",
         "orchestration / dispatch / execution",
-        ("sara.cycle", "sara.audit", "sara.regenerate", "sara.trace"),
+        ("sara.cycle", "sara.audit", "sara.regenerate", "sara.trace", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("TrinityERUUnified", "ConnectedRuntime", "CycleAuditor", "ETR_ReverseExecutionNucleus", "ETR_NeuralAdaptiveDirector"),
         "orchestration-support",
         "N05 pode usar SARA como camada de validação/regeneração dentro da coordenação; a propriedade do despacho continua N05.",
@@ -218,7 +250,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N07",
         "federation / discovery / compute / storage",
-        ("sara.capabilities", "sara.state", "sara.audit", "sara.trace"),
+        ("sara.capabilities", "sara.state", "sara.audit", "sara.trace", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("QuantumCrawler", "TransystemSARA", "DecisionTrace", "ProvenanceTracker", "DeviceAdapter", "HabitLearningEngine", "AnticipationEngine", "AeternumChimeraBridge"),
         "federated-governance",
         "N07 opera na federação, descoberta, compute/storage e roteamento; SARA fornece governança, auditoria e evidência sem assumir a autoridade de execução federada.",
@@ -226,7 +258,7 @@ SOUL_NUCLEUS_AFFINITIES: Final[tuple[NucleusAffinity, ...]] = (
     NucleusAffinity(
         "N06",
         "cognition / synthesis / audit / governance",
-        ("sara.audit", "sara.state", "sara.trace", "sara.regenerate", "sara.cycle"),
+        ("sara.audit", "sara.state", "sara.trace", "sara.regenerate", "sara.cycle", "sara.ccro.describe", "sara.ccro.validate", "sara.ccro.transition", "sara.ccro.reopen"),
         ("ERU_Engine", "GovernedSARA", "DecisionTrace", "ProvenanceTracker", "SoulETROmegaSystem", "MicroMacroManager"),
         "cognitive-governance",
         "N06 é complementar aos mecanismos de auditoria e governança do SARA; nenhuma função cognitiva N06 é absorvida pelo SARA.",

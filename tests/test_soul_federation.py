@@ -25,6 +25,17 @@ def test_all_declared_soul_nuclei_have_explicit_affinity():
         assert affinity.complementary_sara_modules
         assert affinity.connection_mode
 
+def test_all_seven_nuclei_can_consume_the_ccro_governance_surface():
+    required = {
+        "sara.ccro.describe",
+        "sara.ccro.validate",
+        "sara.ccro.transition",
+        "sara.ccro.reopen",
+    }
+    for nucleus in ("N01", "N02", "N03", "N04", "N05", "N06", "N07"):
+        affinity = affinity_for(nucleus)
+        assert required.issubset(set(affinity.preferred_operations))
+
 
 def test_affinity_lookup_is_case_and_whitespace_tolerant():
     assert affinity_for(" n02 ") == affinity_for("N02")

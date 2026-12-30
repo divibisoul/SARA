@@ -1,0 +1,39 @@
+name: SARA CCRO Integration
+
+on:
+  push:
+    branches:
+      - integration/ccro-domain-capability-20261227
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  ccro-sara-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install SARA and pinned CCRO dependency
+        run: python -m pip install -e ".[dev]"
+      - name: Verify dependency and environment
+        run: |
+          python -m pip check
+          python - <<'PY'
+          from importlib import metadata
+          import json
+          dist = metadata.distribution("ccro-cycle-engine")
+          direct = json.loads(dist.read_text("direct_url.json"))
+          expected = "9f28288c71d69919d7edd0ccb79f1dff914ec69f"
+          actual = direct.get("vcs_info", {}).get("commit_id")
+          assert actual == expected, {"expected": expected, "actual": actual}
+          print({"distribution": dist.version, "commit_pin": actual})
+          PY
+      - name: Run SARA suite
+        run: python -m pytest -q

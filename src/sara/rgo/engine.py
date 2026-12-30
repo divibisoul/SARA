@@ -26,9 +26,12 @@ class RGOEngine:
     DEPENDENCIES = ("ProvenanceTracker",)
     CYCLE_PHASES = (CyclePhase.GOVERNANCE, CyclePhase.PERSISTENCE, CyclePhase.MONITORING)
 
-    def __init__(self, *, provenance: Any, vagus_bus: Any | None = None) -> None:
+    def __init__(self, *, provenance: Any, vagus_bus: Any | None = None, ccro_domain: Any | None = None) -> None:
         self._provenance = provenance
         self._vagus_bus = vagus_bus
+        self._ccro_domain = ccro_domain
+        if ccro_domain is not None:
+            self.DEPENDENCIES = tuple(dict.fromkeys((*type(self).DEPENDENCIES, "CCRODomainAdapter")))
         self._records: list[dict[str, Any]] = []
         self._chain: list[str] = []
         self._accepted = 0
@@ -52,6 +55,8 @@ class RGOEngine:
             "last_hash": state.last_hash,
             "stage_evidence_count": len(self._stage_records),
             "stage_evidence_integrity": self._verify_stage_integrity(),
+            "ccro_domain_gate": self._ccro_domain is not None,
+            "ccro_domain_status": self._ccro_domain.describe().get("status") if self._ccro_domain is not None else "NOT_WIRED",
         }
 
     def emit_trace(self, ctx: Any) -> None:
@@ -79,7 +84,20 @@ class RGOEngine:
         return self.ingest_envelope(env)
 
     def ingest_envelope(self, env: RGOEnvelope) -> dict[str, Any]:
+        ccro_gate = None
         try:
+            if self._ccro_domain is not None:
+                ccro_report = self._ccro_domain.validate(
+                    correlation_id=env.correlation_id or env.finding_id
+                )
+                if not ccro_report.get("valid"):
+                    raise RGOValidationError("CCRO_DOMAIN_CONTRACT_BLOCKED")
+                ccro_gate = {
+                    "status": ccro_report.get("status"),
+                    "model_hash_sha256": ccro_report.get("model_hash_sha256"),
+                    "coverage_state": ccro_report.get("coverage_state"),
+                    "blocked_root_slots": ccro_report.get("blocked_root_slots"),
+                }
             env = env.with_derived_dual()
             digest = env.canonical_hash()
             self._provenance.register(
@@ -95,10 +113,11 @@ class RGOEngine:
 
         with self._lock:
             previous = self._chain[-1] if self._chain else "GENESIS"
-            chain_value = chain_hash(
-                previous,
-                {"finding_hash": digest, "finding_id": env.finding_id},
-            )
+            chain_payload = {"finding_hash": digest, "finding_id": env.finding_id}
+            if ccro_gate is not None:
+                chain_payload["ccro_model_hash"] = ccro_gate["model_hash_sha256"]
+                chain_payload["ccro_validation_status"] = ccro_gate["status"]
+            chain_value = chain_hash(previous, chain_payload)
             record = {
                 "finding_id": env.finding_id,
                 "object_id": env.object_id,
@@ -109,6 +128,8 @@ class RGOEngine:
                 "actionability": env.actionability.value,
                 "verification_state": env.verification_state.value,
             }
+            if ccro_gate is not None:
+                record["ccro_gate"] = dict(ccro_gate)
             self._records.append(record)
             self._chain.append(chain_value)
             self._accepted += 1
@@ -129,6 +150,7 @@ class RGOEngine:
             "canonical_hash": digest,
             "history_index": len(self._records) - 1,
             "re_audit_required": True,
+            "ccro_gate": dict(ccro_gate) if ccro_gate is not None else None,
         }
 
     def record_stage_evidence(
@@ -242,7 +264,12 @@ class RGOEngine:
             previous = "GENESIS"
             ok = len(self._records) == len(self._chain)
             for record, chain_value in zip(self._records, self._chain):
-                expected = chain_hash(previous, {"finding_hash": record["canonical_hash"], "finding_id": record["finding_id"]})
+                chain_payload = {"finding_hash": record["canonical_hash"], "finding_id": record["finding_id"]}
+                ccro_gate = record.get("ccro_gate")
+                if isinstance(ccro_gate, dict):
+                    chain_payload["ccro_model_hash"] = ccro_gate.get("model_hash_sha256")
+                    chain_payload["ccro_validation_status"] = ccro_gate.get("status")
+                expected = chain_hash(previous, chain_payload)
                 if expected != chain_value or record["chain_hash"] != chain_value:
                     ok = False
                     break
