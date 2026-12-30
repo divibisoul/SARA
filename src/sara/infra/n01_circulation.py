@@ -103,7 +103,7 @@ class OriginCirculationV3:
         self.keys=dict(keys)
         self.receivers={}
         for (origin,target),key in self.keys.items():
-            if not re.fullmatch(r"N0[2-7]",origin) or target not in TARGETS.values() or len(key.encode())<32 or list(self.keys.values()).count(key)!=1:
+            if not (re.fullmatch(r"N0[2-7]",origin) or origin in ("SARA","CCRO","JEV")) or origin==target or target not in TARGETS.values() or len(key.encode())<32 or list(self.keys.values()).count(key)!=1:
                 raise ValueError("CIRCULATION_CONFIG_INVALID")
             name=next(n for n,t in TARGETS.items() if t==target)
             self.receivers[(origin,target)]=N01CirculationReceiver(bus,trace,ccro_domain,origin=origin,targets=[name])
@@ -111,7 +111,7 @@ class OriginCirculationV3:
         if not isinstance(body,dict) or set(body)!={"source","gateway","capability","correlation_id","payload"} or body["gateway"]!="N01" or body["correlation_id"]!=corr or not isinstance(corr,str) or not IDENT.fullmatch(corr):
             raise CirculationError("CIRCULATION_IDENTITY")
         origin=body["source"];cap=body["capability"];outer=body["payload"]
-        if not isinstance(origin,str) or not re.fullmatch(r"N0[2-7]",origin) or cap not in ("soul.event.deliver@1.0.0","soul.vagus.regulate@1.0.0") or not isinstance(outer,dict) or set(outer)!={"origin","target","body_b64","originProof"} or outer["origin"]!=origin or not isinstance(outer["target"],str):
+        if not isinstance(origin,str) or not (re.fullmatch(r"N0[2-7]",origin) or origin in ("SARA","CCRO","JEV")) or cap not in ("soul.event.deliver@1.0.0","soul.vagus.regulate@1.0.0") or not isinstance(outer,dict) or set(outer)!={"origin","target","body_b64","originProof"} or outer["origin"]!=origin or not isinstance(outer["target"],str):
             raise CirculationError("CIRCULATION_IDENTITY")
         target=outer["target"];key=self.keys.get((origin,target));b64=outer["body_b64"]
         if not key:raise CirculationError("CIRCULATION_CONFIG_INVALID",503)

@@ -725,14 +725,14 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
         if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
             key=self.n01_circulation_key
-            if address[0]!="127.0.0.1" or len(key.encode())<32 or key in [os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY")]:
+            if address[0]!="127.0.0.1" or len(key.encode())<32 or key in [os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY","SOUL_LOGICAL_SARA_GATEWAY_KEY","SOUL_LOGICAL_CCRO_GATEWAY_KEY","SOUL_LOGICAL_JEV_GATEWAY_KEY")]:
                 raise ValueError("N01_CIRCULATION_REQUIRES_DISTINCT_KEY_LOOPBACK")
             self.n01_circulation=N01CirculationReceiver(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"])
         if os.getenv("SOUL_ORIGIN_CIRCULATION_V3_ENABLED")=="true":
             if address[0]!="127.0.0.1":raise ValueError("CIRCULATION_REQUIRES_LOOPBACK")
-            keys={(f"N0{i}",target):os.getenv(f"SOUL_CIRCULATION_N0{i}_{target}_KEY","") for i in range(2,8) for target in ("SARA","CCRO")}
+            keys={(origin,target):os.getenv(f"SOUL_CIRCULATION_{origin}_{target}_KEY","") for origin in [*(f"N0{i}" for i in range(2,8)),"SARA","CCRO","JEV"] for target in ("SARA","CCRO") if origin!=target}
             keys={pair:key for pair,key in keys.items() if key}
-            excluded=[self.n01_circulation_key]+[os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY")]
+            excluded=[self.n01_circulation_key]+[os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY","SOUL_LOGICAL_SARA_GATEWAY_KEY","SOUL_LOGICAL_CCRO_GATEWAY_KEY","SOUL_LOGICAL_JEV_GATEWAY_KEY")]
             if any(key in excluded for key in keys.values()):raise ValueError("CIRCULATION_REQUIRES_DISTINCT_KEYS")
             if keys:self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys)
         super().__init__(address, SaraHTTPHandler)
