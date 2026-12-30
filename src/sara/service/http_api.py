@@ -521,6 +521,17 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 self._n01_receipt_key = server.n01_circulation_key
                 if body.get("correlation_id")!=self.headers.get("X-Correlation-ID",""):
                     raise SaraAPIError(422,"N01_CIRCULATION_CORRELATION_MISMATCH","Correlação inválida.")
+                if body.get("type")==N01_EVENT and isinstance(body.get("payload"),dict) and body["payload"].get("kind")=="ccro.sandhi.opposite-gate.request@1.0.0":
+                    def unique_review_object(items):
+                        value={}
+                        for key,item in items:
+                            if key in value:raise ValueError("duplicate")
+                            value[key]=item
+                        return value
+                    try:
+                        if json.loads(self._raw_request_body,object_pairs_hook=unique_review_object,parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))!=body:raise ValueError()
+                    except ValueError as exc:
+                        raise SaraAPIError(422,"OPPOSITE_REVIEW_PAYLOAD_INVALID","JSON de revisão inválido.") from exc
                 try:
                     result=receiver.receive(body)
                 except CirculationError as exc:
@@ -533,6 +544,14 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                         receipt["sandhi"]=server.sandhi_observer.observe("N01",body["message_id"],body["correlation_id"],body["payload"])
                     else:
                         receipt["sandhi"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"local_record_complete":False}
+                if body.get("type")==N01_EVENT and body.get("payload",{}).get("kind")=="ccro.sandhi.opposite-gate.request@1.0.0":
+                    receipt=result.get("event_receipt",{})
+                    if (server.opposite_review_enabled and body.get("target")=="CCRODomainAdapter" and receipt.get("consumer")=="CCRO"
+                            and receipt.get("state")=="CONSUMED" and receipt.get("ccro_validation") is True and server.sandhi_observer is not None):
+                        receipt["opposite_review"]=server.sandhi_observer.review_opposite("N01",body["message_id"],body["correlation_id"],body["payload"])
+                    else:
+                        receipt["opposite_review"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","review_record_appended":False,
+                            "state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
                 self._json(200,result)
                 return
 
@@ -733,9 +752,10 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.origin_circulation = None
         self.sandhi_observer = None
         self.logical_owner_observer = None
+        self.opposite_review_enabled=os.getenv("SOUL_SANDHI_OPPOSITE_REVIEW_ENABLED")=="true"
         if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
             from sara.ccro.sandhi_observation import SandhiObservationLedger
-            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"])
+            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"],review_trace=sara_system.components["trace"])
         self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
         if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
             key=self.n01_circulation_key
@@ -757,7 +777,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
                         client=LogicalGatewayClient(owner,os.environ["SOUL_MESH_N01_URL"],os.environ[f"SOUL_LOGICAL_{owner}_GATEWAY_KEY"])
                         return LogicalSource(owner,sara_system.components["vagus_bus"],client.dispatch)
                     self.logical_owner_observer=LogicalOwnerObservations(source_factory)
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true")
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled)
         super().__init__(address, SaraHTTPHandler)
 
     def server_close(self):

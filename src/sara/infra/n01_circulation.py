@@ -109,11 +109,12 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
         self.logical_owner_observer=logical_owner_observer
+        self.opposite_review_enabled=opposite_review_enabled
         self.recovery=None
         if recovery_enabled and fruit_observer is not None:
             from sara.ccro.vagus_recovery import GuardedVagusRecovery
@@ -176,6 +177,17 @@ class OriginCirculationV3:
                 receipt["sandhi"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"local_record_complete":False}
             else:
                 receipt["sandhi"]=self.fruit_observer.observe(origin,mid,corr,payload)
+        # Separate review kind, never mutate/retry the original v1 effect.
+        if typ==EVENT and payload.get("kind")=="ccro.sandhi.opposite-gate.request@1.0.0":
+            allowed=target=="CCRO" and receipt.get("ccro_validation") is True
+            if origin=="CCRO" and target=="SARA" and self.logical_owner_observer is not None:
+                gate=_validate_ccro_admission(self.ccro_domain,corr)
+                allowed=gate.get("valid") is True and gate.get("state_mutated") is False
+            if not allowed or not self.opposite_review_enabled or self.fruit_observer is None:
+                receipt["opposite_review"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","review_record_appended":False,
+                    "state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
+            else:
+                receipt["opposite_review"]=self.fruit_observer.review_opposite(origin,mid,corr,payload)
         if recovery is not None:receipt["recovery"]=recovery
         if typ==CONTROL and recovery is None and self.logical_owner_observer is not None and receipt.get("state")=="APPLIED":
             try:self.logical_owner_observer.submit(target,origin,corr,payload,receipt)
