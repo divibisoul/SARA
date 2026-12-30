@@ -2,6 +2,9 @@
 No second event bus, no scheduler/global API throttle, no durable claim.
 """
 from __future__ import annotations
+import base64
+import hashlib
+import hmac
 import json
 import math
 import re
@@ -21,14 +24,15 @@ class CirculationError(RuntimeError):
 
 class N01CirculationReceiver:
     """Both signals use existing VagusNerveBus transport, differing consumers and effects."""
-    def __init__(self,bus,trace,ccro_domain,*,clock=time.monotonic):
+    def __init__(self,bus,trace,ccro_domain,*,clock=time.monotonic,origin="N01",targets=None):
         self.bus,self.trace,self.ccro_domain,self.clock=bus,trace,ccro_domain,clock
+        self.origin=origin;self.targets=set(TARGETS if targets is None else targets)
         self._lock=threading.RLock()
         self._seen={}
-        self._budget={target:{"limit":8,"used":0,"expires":0.0} for target in TARGETS}
+        self._budget={target:{"limit":8,"used":0,"expires":0.0} for target in self.targets}
         self._receipts={}
         self._admitted={}
-        for target in TARGETS:
+        for target in self.targets:
             bus.subscribe(EVENT,self._consume_observation,target=target)
             bus.subscribe(CONTROL,self._apply_control,target=target)
 
@@ -40,31 +44,31 @@ class N01CirculationReceiver:
 
     def _consume_observation(self,event):
         name=event["target_module"]
-        if name not in TARGETS or event["source_module"]!="N01" or self._admitted.get(event["event_id"])!=(name,EVENT,event["correlation_id"]): return
+        if name not in self.targets or event["source_module"]!=self.origin or self._admitted.get(event["event_id"])!=(name,EVENT,event["correlation_id"]): return
         receipt={"state":"CONSUMED","consumer":TARGETS[name],"eventId":event["event_id"],"correlationId":event["correlation_id"],"scope":"PROCESS_LOCAL_SUBSCRIBER"}
         if name=="CCRODomainAdapter":
             result=self.ccro_domain.validate(correlation_id=event["correlation_id"])
             if result.get("valid") is not True or result.get("state_mutated") is not False: raise CirculationError("CCRO_OBSERVATION_NOT_VALIDATED",409)
             receipt["ccro_validation"]=True
             receipt["scope"]="CCRO_NATIVE_VALIDATION_VIA_SARA"
-        entry=self.trace.log({"kind":"soul.event.consumed","consumer":receipt["consumer"],"cycle_id":event["correlation_id"],"event_id":event["event_id"]})
+        entry=self.trace.log({"kind":"soul.event.consumed","origin":self.origin,"consumer":receipt["consumer"],"cycle_id":event["correlation_id"],"event_id":event["event_id"]})
         receipt["trace_hash"]=entry.hash
         self._receipts[event["event_id"]]=receipt
 
     def _apply_control(self,event):
         name=event["target_module"]
-        if name not in TARGETS or event["source_module"]!="N01" or self._admitted.get(event["event_id"])!=(name,CONTROL,event["correlation_id"]):return
+        if name not in self.targets or event["source_module"]!=self.origin or self._admitted.get(event["event_id"])!=(name,CONTROL,event["correlation_id"]):return
         state=self._window(name)
         before=state["limit"]
         after=max(1,math.floor(8*event["payload"]["processingRateFactor"]))
         if before!=after:
             state.update(limit=after,used=0,expires=self.clock()+10)
-        entry=self.trace.log({"kind":"soul.vagus.regulated","consumer":TARGETS[name],"cycle_id":event["correlation_id"],"command_id":event["event_id"],"before":before,"after":after,"scope":"OBSERVATION_ADMISSION_ONLY"})
+        entry=self.trace.log({"kind":"soul.vagus.regulated","origin":self.origin,"consumer":TARGETS[name],"cycle_id":event["correlation_id"],"command_id":event["event_id"],"before":before,"after":after,"scope":"OBSERVATION_ADMISSION_ONLY"})
         self._receipts[event["event_id"]]={"state":"APPLIED" if before!=after else "NO_EFFECT","target":TARGETS[name],"commandId":event["event_id"],"causationId":event["correlation_id"],"effect":"OBSERVATION_ADMISSION_LIMIT","before":before,"after":after,"ttl_seconds":10,"trace_hash":entry.hash}
 
     def receive(self,body):
         target=body.get("target");typ=body.get("type");mid=body.get("message_id");corr=body.get("correlation_id");p=body.get("payload")
-        if body.get("source")!="N01" or not isinstance(target,str) or target not in TARGETS or typ not in (EVENT,CONTROL) or body.get("vagus_version")!="1.0" or not isinstance(mid,str) or not IDENT.fullmatch(mid) or not isinstance(corr,str) or not IDENT.fullmatch(corr) or not isinstance(p,dict):
+        if body.get("source")!=self.origin or not isinstance(target,str) or target not in self.targets or typ not in (EVENT,CONTROL) or body.get("vagus_version")!="1.0" or not isinstance(mid,str) or not IDENT.fullmatch(mid) or not isinstance(corr,str) or not IDENT.fullmatch(corr) or not isinstance(p,dict):
             raise CirculationError("CIRCULATION_IDENTITY_OR_CONTRACT")
         if not isinstance(body.get("priority"),int) or isinstance(body["priority"],bool) or not 0<=body["priority"]<=100 or not isinstance(body.get("ttl"),int) or not 0<body["ttl"]<=30000:raise CirculationError("CIRCULATION_PRIORITY_TTL")
         try:
@@ -85,10 +89,57 @@ class N01CirculationReceiver:
                 state["used"]+=1
             self._admitted[mid]=(target,typ,corr)
             try:
-                event=self.bus.publish_sync("N01",target,typ,p,status="EXECUTE",correlation_id=corr,message_id=mid,priority=body["priority"],ttl=body["ttl"],causation_id=corr if typ==CONTROL else None)
+                event=self.bus.publish_sync(self.origin,target,typ,p,status="EXECUTE",correlation_id=corr,message_id=mid,priority=body["priority"],ttl=body["ttl"],causation_id=corr if typ==CONTROL else None)
                 receipt=self._receipts.pop(mid,None)
                 if receipt is None:raise CirculationError("CIRCULATION_SUBSCRIBER_UNCONFIRMED",502)
                 return {"operation":"vagus","event":event,("event_receipt" if typ==EVENT else "control_receipt"):receipt}
             finally:
                 self._receipts.pop(mid,None)
                 self._admitted.pop(mid,None)
+
+class OriginCirculationV3:
+    """End-to-end origin proof, one receiver and admission window per configured pair."""
+    def __init__(self,bus,trace,ccro_domain,keys):
+        self.keys=dict(keys)
+        self.receivers={}
+        for (origin,target),key in self.keys.items():
+            if not re.fullmatch(r"N0[2-7]",origin) or target not in TARGETS.values() or len(key.encode())<32 or list(self.keys.values()).count(key)!=1:
+                raise ValueError("CIRCULATION_CONFIG_INVALID")
+            name=next(n for n,t in TARGETS.items() if t==target)
+            self.receivers[(origin,target)]=N01CirculationReceiver(bus,trace,ccro_domain,origin=origin,targets=[name])
+    def receive(self,body,corr):
+        if not isinstance(body,dict) or set(body)!={"source","gateway","capability","correlation_id","payload"} or body["gateway"]!="N01" or body["correlation_id"]!=corr or not isinstance(corr,str) or not IDENT.fullmatch(corr):
+            raise CirculationError("CIRCULATION_IDENTITY")
+        origin=body["source"];cap=body["capability"];outer=body["payload"]
+        if not isinstance(origin,str) or not re.fullmatch(r"N0[2-7]",origin) or cap not in ("soul.event.deliver@1.0.0","soul.vagus.regulate@1.0.0") or not isinstance(outer,dict) or set(outer)!={"origin","target","body_b64","originProof"} or outer["origin"]!=origin or not isinstance(outer["target"],str):
+            raise CirculationError("CIRCULATION_IDENTITY")
+        target=outer["target"];key=self.keys.get((origin,target));b64=outer["body_b64"]
+        if not key:raise CirculationError("CIRCULATION_CONFIG_INVALID",503)
+        def proof(part,b):
+            return hmac.new(key.encode(),("soul.circulation/3"+part+"\n"+origin+"\n"+target+"\n"+cap+"\n"+corr+"\n"+b).encode(),hashlib.sha256).hexdigest()
+        if not isinstance(b64,str) or len(b64)>10924 or not isinstance(outer["originProof"],str) or not hmac.compare_digest(proof("",b64),outer["originProof"]):
+            raise CirculationError("CIRCULATION_AUTH_REQUIRED",403)
+        def unique(items):
+            d={}
+            for k,v in items:
+                if k in d:raise ValueError("duplicate")
+                d[k]=v
+            return d
+        try:
+            raw=base64.b64decode(b64,validate=True)
+            if len(raw)>8192 or base64.b64encode(raw).decode()!=b64:raise ValueError()
+            p=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
+        except (ValueError,UnicodeError):raise CirculationError("CIRCULATION_PAYLOAD_INVALID") from None
+        if not isinstance(p,dict) or p.get("origin")!=origin or p.get("target")!=target:raise CirculationError("CIRCULATION_IDENTITY")
+        if cap=="soul.event.deliver@1.0.0":
+            if set(p)!={"origin","target","eventId","correlationId","type","data"} or p["correlationId"]!=corr or p["type"]!="soul.observation" or not isinstance(p["data"],dict):raise CirculationError("CIRCULATION_EVENT_INVALID")
+            mid=p["eventId"];typ=EVENT;payload=p["data"];priority=50
+        else:
+            if set(p)!={"origin","target","commandId","causationId","command","processingRateFactor","priority"} or p["causationId"]!=corr or type(p["priority"]) not in (int,float) or not 0<=p["priority"]<=1:raise CirculationError("CIRCULATION_CONTROL_INVALID")
+            mid=p["commandId"];typ=CONTROL;payload={k:p[k] for k in ("command","commandId","processingRateFactor")};priority=round(p["priority"]*100)
+        name=next(n for n,t in TARGETS.items() if t==target)
+        result=self.receivers[(origin,target)].receive({"source":origin,"target":name,"type":typ,"message_id":mid,"correlation_id":corr,"priority":priority,"ttl":30000,"vagus_version":"1.0","payload":payload})
+        receipt=result["event_receipt" if typ==EVENT else "control_receipt"]
+        receipt.update(origin=origin,bodySha256=hashlib.sha256(raw).hexdigest())
+        out=base64.b64encode(json.dumps(receipt,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).decode()
+        return {"receipt_b64":out,"consumerProof":proof("/receipt",out)}
