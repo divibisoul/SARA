@@ -109,16 +109,21 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
         self.logical_owner_observer=logical_owner_observer
         self.opposite_review_enabled=opposite_review_enabled
         self.recovery=None
+        if guarded_lineage_plan is not None and (not recovery_enabled or not opposite_review_enabled or fruit_observer is None
+                or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):
+            raise ValueError("GUARDED_LINEAGE_REQUIRES_RECOVERY_CASES_AND_REVIEW")
         if recovery_enabled and fruit_observer is not None:
             from sara.ccro.vagus_recovery import GuardedVagusRecovery
-            self.recovery=GuardedVagusRecovery(fruit_observer)
+            self.recovery=GuardedVagusRecovery(fruit_observer,guarded_lineage_plan)
+            if self.recovery.lineage is not None and (self.recovery.lineage.plan["origin"],self.recovery.lineage.plan["owner"]) not in self.keys:
+                raise ValueError("GUARDED_LINEAGE_PAIR_NOT_CONFIGURED")
         self.receivers={}
         for (origin,target),key in self.keys.items():
             if not (re.fullmatch(r"N0[2-7]",origin) or origin in ("SARA","CCRO","JEV")) or origin==target or target not in TARGETS.values() or len(key.encode())<32 or list(self.keys.values()).count(key)!=1:
@@ -160,6 +165,14 @@ class OriginCirculationV3:
         message={"source":origin,"target":name,"type":typ,"message_id":mid,"correlation_id":corr,"priority":priority,"ttl":30000,"vagus_version":"1.0","payload":payload}
         recovery=None
         if typ==CONTROL and self.recovery is not None:
+            if self.recovery.lineage is not None:
+                try:slot=self.recovery.lineage.select(p)
+                except ValueError as exc:raise CirculationError(str(exc),409) from exc
+                if slot is not None:
+                    admission=self.ccro_domain.admission_validate(correlation_id=corr)
+                    if (admission.get("valid") is not True or admission.get("state_mutated") is not False
+                            or admission.get("trace_integrity") is not True or admission.get("provenance_integrity") is not True):
+                        raise CirculationError("GUARDED_LINEAGE_CCRO_NOT_VALIDATED",409)
             result,recovery=self.recovery.handle(receiver,message,p,raw)
         else:
             result=receiver.receive(message)
@@ -188,6 +201,14 @@ class OriginCirculationV3:
                     "state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
             else:
                 receipt["opposite_review"]=self.fruit_observer.review_opposite(origin,mid,corr,payload)
+        if typ==EVENT and payload.get("kind")=="ccro.sandhi.cohort-declaration@1.0.0":
+            allowed=target=="CCRO" and receipt.get("ccro_validation") is True
+            if origin=="CCRO" and target=="SARA" and self.logical_owner_observer is not None:
+                gate=_validate_ccro_admission(self.ccro_domain,corr)
+                allowed=gate.get("valid") is True and gate.get("state_mutated") is False
+            if allowed and self.recovery is not None and self.recovery.lineage is not None and origin==self.recovery.lineage.plan["owner"]:
+                receipt["sandhi_cohort"]=self.fruit_observer.declare_guarded_cohort(origin,mid,corr,payload,hashlib.sha256(raw).hexdigest(),self.recovery.lineage.plan_sha)
+            else:receipt["sandhi_cohort"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False}
         if recovery is not None:receipt["recovery"]=recovery
         if typ==CONTROL and recovery is None and self.logical_owner_observer is not None and receipt.get("state")=="APPLIED":
             try:self.logical_owner_observer.submit(target,origin,corr,payload,receipt)

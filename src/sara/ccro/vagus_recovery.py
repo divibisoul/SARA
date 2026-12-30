@@ -8,6 +8,7 @@ and in-memory until a complete recovery is committed through SARA.
 from __future__ import annotations
 import base64,hashlib,json,math,threading,time
 from copy import deepcopy
+from contextlib import nullcontext
 
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def raw_record(raw):
@@ -51,8 +52,11 @@ def validate_effect(pause,check,effect):
 
 class GuardedVagusRecovery:
     """Bounded pair-local links for already authenticated V3 controls."""
-    def __init__(self,ledger):
-        self.ledger=ledger;self.lock=threading.RLock();self.pending={}
+    def __init__(self,ledger,lineage_plan=None):
+        self.ledger=ledger;self.lock=threading.RLock();self.pending={};self.lineage=None
+        if lineage_plan is not None:
+            from sara.ccro.guarded_lineage import GuardedLineage
+            self.lineage=GuardedLineage(ledger,lineage_plan)
     @staticmethod
     def _count(receiver,mid):
         return len(receiver.trace.query({"kind":"soul.vagus.regulated","origin":receiver.origin,"command_id":mid}))
@@ -60,13 +64,25 @@ class GuardedVagusRecovery:
         # Receiver lock prevents a competing command/event from altering this
         # pair's admission state while the before/after checks are performed.
         # Invalid identity is not a recovery candidate.
-        mid=message["message_id"]; name=message["target"]
+        mid=message["message_id"]; name=message["target"];slot=None
+        if self.lineage is not None:
+            try:slot=self.lineage.select(p)
+            except ValueError as exc:
+                from sara.infra.n01_circulation import CirculationError
+                raise CirculationError(str(exc),409) from exc
         if (not isinstance(mid,str) or not isinstance(message["correlation_id"],str)
             or p.get("command")!="calm" or type(p.get("processingRateFactor")) not in (int,float)):
             return receiver.receive(message),None
         key=(p["origin"],p["target"],mid,p["causationId"])
         value=p["processingRateFactor"]
-        with self.lock,receiver._lock:
+        # The finite opt-in pair also holds the existing ledger lock from
+        # reservation through commit; other paths retain their prior behavior.
+        with self.lock,receiver._lock,(self.ledger.lock if slot is not None else nullcontext()):
+            if slot is not None:
+                try:self.lineage.ensure_unreserved(slot)
+                except ValueError as exc:
+                    from sara.infra.n01_circulation import CirculationError
+                    raise CirculationError(str(exc),409) from exc
             now=time.monotonic()
             self.pending={k:v for k,v in self.pending.items() if now-v[0]<30}
             before=deepcopy(receiver._budget[name]);count=self._count(receiver,mid)
@@ -81,7 +97,11 @@ class GuardedVagusRecovery:
                             "budget_after":after,"effects_before":count,"effects_after":after_count})
                     raise
             old=self.pending.pop(key,None)
-            if old is None or not factor(value):return receiver.receive(message),None
+            if old is None or not factor(value):
+                if slot is not None:
+                    from sara.infra.n01_circulation import CirculationError
+                    raise CirculationError("GUARDED_LINEAGE_CORRECTION_REQUIRED",409)
+                return receiver.receive(message),None
             pause=old[1]
             check={"request":raw_record(raw),"budget_before":before,"effects_before":count,
                    "authenticated_correction":True,"not_expired":before["expires"]==0 or receiver.clock()<before["expires"],
@@ -93,12 +113,22 @@ class GuardedVagusRecovery:
                 self.pending[key]=old
                 from sara.infra.n01_circulation import CirculationError
                 raise CirculationError("RECOVERY_TRIUNE_CHECK_REJECTED",409)
+            reservation=None
+            if slot is not None:
+                try:reservation=self.lineage.reserve(slot,pause,check)
+                except Exception as exc:
+                    self.pending[key]=old
+                    from sara.infra.n01_circulation import CirculationError
+                    raise CirculationError("GUARDED_LINEAGE_RESERVATION_BLOCKED",409) from exc
             result=receiver.receive(message) # sole existing mutation call; no retry
             receipt=result["control_receipt"]
             effect={"receipt":deepcopy(receipt),"budget_after":deepcopy(receiver._budget[name]),"effects_after":self._count(receiver,mid)}
             try:
                 validate_effect(pause,check,effect)
-                proof=self.ledger.record_guarded_recovery(p["target"],pause,check,effect)
+                if reservation is None:
+                    proof=self.ledger.record_guarded_recovery(p["target"],pause,check,effect)
+                else:
+                    proof=self.ledger.record_guarded_recovery(p["target"],pause,check,effect,reservation=reservation)
             except Exception:
                 proof={"status":"UNCONFIRMED","recovery_trace_verified":False,"external_execution_verified":False}
             return result,proof
