@@ -90,6 +90,8 @@ class MeshProbe:
             "sara_federation_configured": self.sara_federation_configured,
             "evidence_hash": self.evidence_hash,
             "detail": self.detail,
+            "verification_scope": "MEDIATOR_METADATA_CONTRACT_ONLY",
+            "semantic_execution_verified": False,
         }
 
 
@@ -334,7 +336,8 @@ class OctaCoreMeshFusion:
         """Perform real read-only checks for N01 Mesh and N01↔SARA federation.
 
         No URL => UNMEASURABLE. Transport, protocol or identity failures => BLOCKED.
-        VERIFIED additionally requires N01 to report the SARA provider as configured.
+        VERIFIED requires N01 topology, the SARA owner and required operation contract,
+        and configured transport. This read-only probe cannot attest semantic execution.
         """
         mediator = mediator.strip().upper()
         if mediator != "N01":
@@ -412,25 +415,41 @@ class OctaCoreMeshFusion:
             if isinstance(federated_providers, dict)
             else None
         )
+        required_operations = {"sara.health", "sara.cycle", "sara.audit", "sara.regenerate", "sara.trace"}
+        operations: set[str] = set()
+        conflicts: set[str] = set()
+        raw_operations = sara_provider.get("operations") if isinstance(sara_provider, dict) else None
+        if isinstance(raw_operations, list):
+            for item in raw_operations:
+                # Preserve the original string inventory and the current N01
+                # descriptors; only explicit 1.0.0 version aliases are accepted.
+                ident = item if isinstance(item, str) else item.get("id") if isinstance(item, dict) else None
+                if not isinstance(ident, str):
+                    continue
+                if ident.endswith("@1.0.0"):
+                    ident = ident[:-6]
+                if isinstance(item, dict) and item.get("owner") != "SARA":
+                    conflicts.add(ident)
+                else:
+                    operations.add(ident)
         sara_federation_ok = (
             isinstance(sara_provider, dict)
             and sara_provider.get("owner") == "SARA"
             and sara_provider.get("transport") == "HTTP"
-            and isinstance(sara_provider.get("operations"), list)
-            and {"sara.health", "sara.cycle", "sara.audit", "sara.regenerate", "sara.trace"}.issubset(
-                set(str(item) for item in sara_provider.get("operations", []))
-            )
+            and isinstance(raw_operations, list)
+            and required_operations.issubset(operations)
+            and not required_operations.intersection(conflicts)
         )
-        sara_federation_configured = bool(
-            sara_provider.get("configured", False)
-        ) if isinstance(sara_provider, dict) else False
+        sara_federation_configured = (
+            sara_provider.get("configured") is True if isinstance(sara_provider, dict) else False
+        )
 
         if health_status != 200 or fusion_status != 200:
             state = "BLOCKED"
             detail = f"health_http={health_status}; fusion_http={fusion_status}"
-        elif protocol_ok and contract_ok and identity_ok and mesh_topology_ok and sara_federation_configured:
+        elif protocol_ok and contract_ok and identity_ok and mesh_topology_ok and sara_federation_ok and sara_federation_configured:
             state = "VERIFIED"
-            detail = "N01 Mesh + N01..N07 topology + N01↔SARA federation verified"
+            detail = "N01 mediator metadata, topology, SARA contract and configuration verified; semantic operation not executed"
         elif protocol_ok and contract_ok and identity_ok and sara_federation_ok:
             state = "CONNECTED"
             detail = "N01 Mesh identity and SARA federation contract observed; external SARA configuration is not fully proven"
