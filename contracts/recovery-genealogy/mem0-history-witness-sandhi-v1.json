@@ -1,0 +1,12 @@
+{
+  "identity": "SARA-MEM0-SANDHI-HISTORY-WITNESS-01",
+  "base": {"sara_PR67": "23f743629427ae83240f741ab9264b5ac1c51463", "ccro_PR60": "924ddef2bf7c1db00ec99047aec022a4c3eec0ac"},
+  "prior": {"n07_PR112_gitlink": "integrations/external/mem0", "sara_local_recovery_commit": "ea6b0ff2ddb36d4003a1ebfda3521b3eb60ed7c2"},
+  "source": {"repository": "https://github.com/mem0ai/mem0", "pin": "abb81c88e1f738a8117d8293530fbc31a5ef8fd9", "original_path": "mem0/memory/storage.py", "blob": "5bd5512436cc6f3cbd5ce03d10808d3e6eef067b", "sha256": "5f5ecdadd2b260fd14f36a0f338336eb760275465dd1056a99a47e1ef07702bd", "license": "Apache-2.0", "extracted_path": "src/sara/memory/_vendor/mem0_storage.py", "scope": "unchanged SQLiteManager stdlib primitive and license, not Mem0 SDK, external provider or second store"},
+  "foundation": "RegenerativeMemory is the only canonical version authority, including Sandhi fruit and recovery records. A second observation never becomes a second canonical memory.",
+  "principle": "Reconstruct a bounded history witness from version hashes, preserve original identity, and return the result to the CCRO/SARA evidence path, distinguishing observation from storage.",
+  "law": "No witness is verified without exact source digest, full consecutive genealogy, original integrity and native SQLite batch/readback equality. For file-backed claim require equality against the actual canonical file. No source, state, payload, session or raw label is exported to SQLite or receipt.",
+  "rule": "Opt-in SARA_MEM0_HISTORY_PROJECTION=1; serialized with the existing canonical memory lock, bounded to 512 retained versions and 16MiB readback/projection; use exact original SQLiteManager on :memory:, close after querying. Report VERIFIED/UNCONFIRMED/AWAITING_PROJECTION/OPTION_DISABLED/BOUND_EXCEEDED separately. Disable opt-in to restore ordinary path; never retry or undo original canonical write because witness fails.",
+  "fruit": "Metadata-only first/last/target version, chain SHA256, exact source pin/hash and explicit scope. Bootstrap reopens canonical file and independently regenerates witness. Sandhi receipt and regenerative cycle disclose witness independently of their canonical status.",
+  "limits": "This mechanism does not install an LLM, embedding model, hosted Mem0 service, semantic extraction, distributed durability, database migration or new Sandhi fruit. Recovery-trace state remains under existing guarded SARA authority."
+}

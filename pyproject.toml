@@ -21,3 +21,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+[tool.setuptools.package-data]
+"sara.memory._vendor" = ["MEM0_LICENSE"]
