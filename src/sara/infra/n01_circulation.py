@@ -109,13 +109,15 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False,learning_case_enabled=False):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
         self.logical_owner_observer=logical_owner_observer
         self.opposite_review_enabled=opposite_review_enabled
         self.mirror_review_enabled=mirror_review_enabled
+        self.learning_case_enabled=learning_case_enabled
+        if learning_case_enabled and (fruit_observer is None or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):raise ValueError("N07_CASE_REQUIRES_ADMISSION")
         if mirror_review_enabled and (not opposite_review_enabled or fruit_observer is None or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):
             raise ValueError("MIRROR_REQUIRES_OPPOSITE_AND_CASES")
         self.recovery=None
@@ -204,6 +206,15 @@ class OriginCirculationV3:
                     "state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
             else:
                 receipt["opposite_review"]=self.fruit_observer.review_opposite(origin,mid,corr,payload)
+        if typ==EVENT and payload.get("kind")=="ccro.sandhi.learning-case@1.0.0":
+            allowed=target=="CCRO" and origin=="N07" and receipt.get("ccro_validation") is True and self.learning_case_enabled
+            if allowed:
+                gate=self.ccro_domain.admission_validate(correlation_id=corr)
+                allowed=gate.get("valid") is True and gate.get("state_mutated") is False and gate.get("trace_integrity") is True and gate.get("provenance_integrity") is True
+            if allowed:
+                from sara.ccro.n07_learning_cases import record_case
+                receipt["learning_case"]=record_case(self.fruit_observer,origin,payload)
+            else:receipt["learning_case"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"state_mutated":False,"inherited":False}
         if typ==EVENT and payload.get("kind")=="ccro.sandhi.mirror-review.request@1.0.0":
             allowed=target=="CCRO" and receipt.get("ccro_validation") is True
             if allowed and self.mirror_review_enabled and self.fruit_observer is not None:

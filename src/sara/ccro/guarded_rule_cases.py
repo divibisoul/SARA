@@ -54,8 +54,13 @@ def review_projection(memory,raw,record):
     """Return a verified copy for review; never extend canonical raw_state."""
     found=[v for v in memory.trail() if v.label==CASE_PREFIX+record["fruit_id"]]
     if not found:return raw,[]
-    if len(found)!=1 or not memory.verify_integrity(found[0].id) or found[0].state!=derived_cases(record):
+    if len(found)!=1 or not memory.verify_integrity(found[0].id):
         raise ValueError("RULE_CASE_PROJECTION_INVALID")
+    if record["owner"]=="N07":
+        from sara.ccro.n07_learning_cases import derive
+        expected=derive(record,found[0].state["payload"])
+    else:expected=derived_cases(record)
+    if found[0].state!=expected:raise ValueError("RULE_CASE_PROJECTION_INVALID")
     facts=deepcopy(found[0].state["facts"]);ids={f["id"] for f in raw["facts"]}
     if any(f["id"] in ids for f in facts):raise ValueError("RULE_CASE_PROJECTION_DUPLICATE")
     updated=deepcopy(raw);updated["facts"].extend(facts);snapshot_digest(updated)
