@@ -23,6 +23,8 @@ KIND="ccro.sandhi.observation@1.0.0"
 PREFIX="ccro:sandhi:"
 OPPOSITE_REVIEW_KIND="ccro.sandhi.opposite-gate.request@1.0.0"
 OPPOSITE_REVIEW_PREFIX="ccro:opposite-review:"
+IDENTITY_REVIEW_PREFIX="ccro:identity-review:"
+IDENTITY_REVIEW_LIMIT=64
 OPPOSITE_REVIEW_LIMIT=64
 # Preserve the genesis anchor: changing it would invalidate every prior snapshot.
 GENESIS_SOURCE="58ed7210cd38af28a7a309a84342eaf651636bd3"
@@ -134,6 +136,68 @@ class SandhiObservationLedger:
             raw,records=self._load()
             if fruit_id not in records:raise ValueError("UNKNOWN_IDENTITY_FRUIT")
             return self._identity_view_record(raw,records[fruit_id][1])
+
+    def _identity_review_existing(self,fruit_id):
+        # The fixed pilot has only v2. More versions require a separately
+        # reviewed evidence contract. Never reinterpret or replace v1.
+        label=IDENTITY_REVIEW_PREFIX+fruit_id+":2"
+        matches=[v for v in self.memory.trail() if v.label==label]
+        if len(matches)>1:raise ValueError("DUPLICATE_IDENTITY_REVIEW_VERSION")
+        if not matches:return None
+        version=matches[0];state=version.state
+        if (not self.memory.verify_integrity(version.id) or not isinstance(state,dict) or set(state)!={"schema","fruit_id","version","previous_registration_sha256","review"}
+            or state["schema"]!="ccro.sandhi.identity-review-memory/2" or state["fruit_id"]!=fruit_id or state["version"]!=2):
+            raise ValueError("INVALID_IDENTITY_REVIEW_SIDECAR")
+        return version,state
+
+    def identity_review_view(self,fruit_id,*,evidence_dir):
+        """Trusted local read-only review view; no public path or endpoint."""
+        from ccro_cycle.sandhi_identity_review import verify_review
+        with self.lock:
+            raw,records=self._load()
+            if fruit_id not in records:raise ValueError("UNKNOWN_IDENTITY_FRUIT")
+            existing=self._identity_review_existing(fruit_id)
+            if existing is None:return None
+            _,s=records[fruit_id];_,stored=existing
+            v1=self._identity_view_record(raw,s)
+            if not v1["registered"] or stored["previous_registration_sha256"]!=v1["registration_sha256"]:
+                raise ValueError("IDENTITY_REVIEW_PREDECESSOR_MISMATCH")
+            return verify_review(raw,s["receipt"],v1,stored["review"],owner=s["owner"],evidence_dir=evidence_dir)
+
+    def review_registered_identity(self,fruit_id,*,owner,expected_registration_sha256,evidence_dir=None,append=False):
+        """Explicit local operator pilot over the pinned archive, no control.
+        Review is re-derived by CCRO; SARA only owns sidecar persistence.
+        """
+        from ccro_cycle.sandhi_identity_review import review_identity,verify_review
+        with self.lock:
+            raw,records=self._load()
+            if fruit_id not in records:raise ValueError("UNKNOWN_IDENTITY_FRUIT")
+            _,s=records[fruit_id];v1=self._identity_view_record(raw,s)
+            if s["owner"]!=owner or not v1["registered"] or v1["registration_sha256"]!=expected_registration_sha256:
+                raise ValueError("IDENTITY_REVIEW_OWNER_OR_PREDECESSOR_MISMATCH")
+            if append and evidence_dir is None:raise ValueError("IDENTITY_REVIEW_APPEND_EVIDENCE_REQUIRED")
+            reviewed=review_identity(raw,s["receipt"],v1,owner=owner,evidence_dir=evidence_dir)
+            if not append:return {"status":"LOCAL_REVIEW_PREVIEW","appended":False,"review":reviewed}
+            existing=self._identity_review_existing(fruit_id)
+            if existing is not None:
+                version,stored=existing
+                if stored["previous_registration_sha256"]!=expected_registration_sha256:
+                    raise ValueError("IDENTITY_REVIEW_PREDECESSOR_MISMATCH")
+                observed=verify_review(raw,s["receipt"],v1,stored["review"],owner=owner,evidence_dir=evidence_dir)
+                if observed!=reviewed:raise ValueError("IDENTITY_REVIEW_CONFLICT")
+                return {"status":"REVIEW_ALREADY_RECORDED_DURABILITY_NOT_RECHECKED","appended":False,"review":observed,"version_id":version.id}
+            all_versions=self.memory.trail()
+            if len(all_versions)>=384 or sum(v.label.startswith(IDENTITY_REVIEW_PREFIX) for v in all_versions)>=IDENTITY_REVIEW_LIMIT:
+                raise ValueError("IDENTITY_REVIEW_SCOPE_CAPACITY")
+            state={"schema":"ccro.sandhi.identity-review-memory/2","fruit_id":fruit_id,"version":2,
+                   "previous_registration_sha256":expected_registration_sha256,"review":reviewed}
+            version=self.memory.store(state,label=IDENTITY_REVIEW_PREFIX+fruit_id+":2")
+            try:
+                persisted=self.memory.persist_if_configured()
+                status="FILE_REVIEW_PERSISTED_NOT_RESTART_VERIFIED" if persisted else "LOCAL_REVIEW_PROCESS_ONLY"
+            except Exception:
+                status="UNCONFIRMED_REVIEW_PERSISTENCE"
+            return {"status":status,"appended":True,"review":reviewed,"version_id":version.id}
 
     def relate_contemporaries(self,a,b,cohort_id,scope_id,foundation_refs,proof):
         """Explicit trusted in-process declaration only; never infer from time.
