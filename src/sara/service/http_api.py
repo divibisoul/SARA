@@ -731,6 +731,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.n01_circulation = None
         self.origin_circulation = None
         self.sandhi_observer = None
+        self.logical_owner_observer = None
         if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
             from sara.ccro.sandhi_observation import SandhiObservationLedger
             self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"])
@@ -747,8 +748,20 @@ class SaraHTTPServer(ThreadingHTTPServer):
             excluded=[self.n01_circulation_key]+[os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY","SOUL_LOGICAL_SARA_GATEWAY_KEY","SOUL_LOGICAL_CCRO_GATEWAY_KEY","SOUL_LOGICAL_JEV_GATEWAY_KEY")]
             if any(key in excluded for key in keys.values()):raise ValueError("CIRCULATION_REQUIRES_DISTINCT_KEYS")
             if keys:
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer)
+                if self.sandhi_observer is not None and os.getenv("SOUL_SANDHI_LOGICAL_OWNERS_ENABLED")=="true":
+                    from sara.ccro.logical_owner_observation import LogicalOwnerObservations
+                    from sara.infra.logical_circulation_source import LogicalGatewayClient, LogicalSource
+                    if not all(pair in keys for pair in (("SARA","CCRO"),("CCRO","SARA"))):raise ValueError("SANDHI_LOGICAL_PAIRS_REQUIRED")
+                    def source_factory(owner):
+                        client=LogicalGatewayClient(owner,os.environ["SOUL_MESH_N01_URL"],os.environ[f"SOUL_LOGICAL_{owner}_GATEWAY_KEY"])
+                        return LogicalSource(owner,sara_system.components["vagus_bus"],client.dispatch)
+                    self.logical_owner_observer=LogicalOwnerObservations(source_factory)
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer)
         super().__init__(address, SaraHTTPHandler)
+
+    def server_close(self):
+        if self.logical_owner_observer is not None:self.logical_owner_observer.close()
+        super().server_close()
 
 
 def create_server(host: str | None = None, port: int | None = None, *, fail_closed: bool = True) -> SaraHTTPServer:
