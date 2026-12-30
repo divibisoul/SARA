@@ -46,32 +46,38 @@ class RegenerativeMemory:
             "versions": len(self._versions),
             "latest_integrity": self._versions[-1].integrity if self._versions else None,
             "integrity_valid": self.verify_integrity(),
+            "history_integrity_valid": self.verify_history_integrity(),
             "persistence_enabled": self._persist_path is not None,
             "persistence_path": self._persist_path,
         }
 
     def store(self, state: dict, label: str = "") -> VersionRecord:
         with self._lock:
+            if not isinstance(state, dict):
+                raise ValueError("REGN_MEMORY_STATE_INVALID")
+            snapshot = copy.deepcopy(state)
+            integrity = short_hash(snapshot)
             self._counter += 1
-            integrity = short_hash(state)
             v = VersionRecord(
                 id=self._counter,
                 label=label,
-                state=copy.deepcopy(state),
+                state=snapshot,
                 ts=now_iso(),
                 integrity=integrity,
             )
             self._versions.append(v)
-            return v
+            return copy.deepcopy(v)
 
     def get(self, version_id: int) -> Optional[VersionRecord]:
-        for v in self._versions:
-            if v.id == version_id:
-                return v
-        return None
+        with self._lock:
+            for v in self._versions:
+                if v.id == version_id:
+                    return copy.deepcopy(v)
+            return None
 
     def latest(self) -> Optional[VersionRecord]:
-        return self._versions[-1] if self._versions else None
+        with self._lock:
+            return copy.deepcopy(self._versions[-1]) if self._versions else None
 
     def diff(self, v1_id: int, v2_id: int) -> dict:
         v1 = self.get(v1_id)
@@ -120,17 +126,22 @@ class RegenerativeMemory:
         return short_hash(target.state) == target.integrity
 
     def trail(self) -> list[VersionRecord]:
-        return list(self._versions)
+        with self._lock:
+            return copy.deepcopy(self._versions)
 
     def persist(self, path: str) -> None:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Snapshot, write and replace must remain one critical section in a
+        # single process, otherwise an older writer may overwrite a later one.
         with self._lock:
             payload = [asdict(v) for v in self._versions]
-        tmp = target.with_name(target.name + ".tmp")
-        with tmp.open("w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, target)
+            tmp = target.with_name(target.name + ".tmp")
+            with tmp.open("w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, target)
 
     def persist_if_configured(self) -> bool:
         if not self._persist_path:
@@ -141,12 +152,22 @@ class RegenerativeMemory:
     def load(self, path: str) -> None:
         with open(path, "r", encoding="utf-8") as f:
             payload = json.load(f)
+        if not isinstance(payload, list):
+            raise ValueError("REGN_MEMORY_GENEALOGY_INVALID")
         loaded = [VersionRecord(**p) for p in payload]
         if any(not isinstance(v.state, dict) or short_hash(v.state) != v.integrity for v in loaded):
             raise ValueError("REGN_MEMORY_INTEGRITY_FAILED")
+        if any(type(v.id) is not int or v.id != index for index, v in enumerate(loaded, 1)):
+            raise ValueError("REGN_MEMORY_GENEALOGY_INVALID")
         with self._lock:
             self._versions = loaded
-            self._counter = max((v.id for v in self._versions), default=0)
+            self._counter = len(loaded)
+
+    def verify_history_integrity(self) -> bool:
+        with self._lock:
+            return all(type(v.id) is int and v.id == index and isinstance(v.state, dict)
+                       and short_hash(v.state) == v.integrity
+                       for index, v in enumerate(self._versions, 1))
 
     def load_if_configured(self) -> bool:
         if not self._persist_path or not Path(self._persist_path).exists():

@@ -1,4 +1,5 @@
 import time
+import json
 
 import pytest
 
@@ -130,10 +131,19 @@ def test_tampered_continuity_version_fails_closed(tmp_path):
     ledger = ContinuityLedger(memory)
     ledger.record(_record())
 
+    # The current memory authority deliberately returns detached snapshots.
+    # An attempted alias mutation must not change the original.
     memory.trail()[0].state["title"] = "tampered"
-    with pytest.raises(ContinuityLedgerError) as exc:
-        ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
-    assert exc.value.code == "CONTINUITY_INTEGRITY_FAILED"
+    assert ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")["records"][0]["title"] == _record()["title"]
+    # Corrupt actual persisted bytes; a fresh memory cannot accept them.
+    path = tmp_path / "memory.json"
+    payload = json.loads(path.read_text())
+    payload[0]["state"]["title"] = "tampered"
+    path.write_text(json.dumps(payload))
+    restored = RegenerativeMemory(persist_path=str(path))
+    with pytest.raises(ValueError, match="REGN_MEMORY_INTEGRITY_FAILED"):
+        restored.load_if_configured()
+    assert restored.trail() == []
 
 
 def test_last_confirmed_state_must_be_explicit(tmp_path):
@@ -227,3 +237,56 @@ def test_recover_rejects_boolean_offset(tmp_path):
     with pytest.raises(ContinuityLedgerError) as exc:
         ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07", offset=True)
     assert exc.value.code == "CONTINUITY_OFFSET_INVALID"
+
+def test_revision_genealogy_rejects_valid_hash_with_broken_parent(tmp_path):
+    memory = RegenerativeMemory(persist_path=str(tmp_path / "memory.json"))
+    ledger = ContinuityLedger(memory)
+    first = ledger.record(_record())["record"]
+    forged = dict(first, revision=2, previous_version_id=999)
+    memory.store(forged, label="continuity:task-ccro-001:2")
+    assert memory.verify_history_integrity()
+    with pytest.raises(ContinuityLedgerError, match="revision genealogy") as exc:
+        ledger.recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
+    assert exc.value.code == "CONTINUITY_GENEALOGY_INVALID"
+
+
+def test_concurrent_continuity_and_cycle_persistence_preserves_all_versions(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    path = tmp_path / "memory.json"
+    memory = RegenerativeMemory(persist_path=str(path))
+    ledger = ContinuityLedger(memory)
+
+    def write(i):
+        if i % 2:
+            ledger.record(_record(record_id=f"task-{i}"))
+        else:
+            memory.store({"cycle_id": f"cycle-{i}"}, label=f"cycle-{i}")
+            assert memory.persist_if_configured()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(40)))
+    restored = RegenerativeMemory(persist_path=str(path))
+    assert restored.load_if_configured()
+    assert restored.trail() == memory.trail()
+    assert restored.verify_history_integrity()
+    recovered = ContinuityLedger(restored).recover(scope_user="scope-user-a", scope_agent="SOUL.N07")
+    assert recovered["recovered_count"] == 20
+
+
+def test_memory_returns_detached_views_and_rejects_duplicate_version_ids(tmp_path):
+    path = tmp_path / "memory.json"
+    memory = RegenerativeMemory(persist_path=str(path))
+    first = memory.store({"nested": {"value": "original"}}, "one")
+    first.state["nested"]["value"] = "changed"
+    memory.get(first.id).state["nested"]["value"] = "changed"
+    memory.latest().state["nested"]["value"] = "changed"
+    assert memory.get(first.id).state["nested"]["value"] == "original"
+    memory.store({"value": "next"}, "two")
+    assert memory.persist_if_configured()
+    payload = json.loads(path.read_text())
+    payload[1]["id"] = payload[0]["id"]
+    path.write_text(json.dumps(payload))
+    restored = RegenerativeMemory(persist_path=str(path))
+    with pytest.raises(ValueError, match="REGN_MEMORY_GENEALOGY_INVALID"):
+        restored.load_if_configured()
+    assert restored.trail() == []
