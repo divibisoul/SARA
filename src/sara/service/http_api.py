@@ -400,7 +400,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                     adapter_state = adapter.describe()
                     status = 503 if (
                         not adapter_state.get("available")
-                        or adapter_state.get("commit_pin_state") != "MATCH"
+                        or adapter_state.get("dependency_pin_valid") is not True
                     ) else 422
                 else:
                     status = 200
