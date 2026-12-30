@@ -459,8 +459,9 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 bridge = system.components.get("aeternum_chimera")
                 if bridge is None:
                     raise SaraAPIError(503, "AETERNUM_CHIMERA_UNAVAILABLE", "AeternumChimeraBridge indisponível.")
-                result = bridge.fuse_assessment(proposal)
-                correlation = self.headers.get("X-Correlation-ID", "").strip() or str(uuid.uuid4())
+                provided_correlation = self.headers.get("X-Correlation-ID", "").strip()
+                result = bridge.fuse_assessment(proposal,correlation_id=provided_correlation or None)
+                correlation = provided_correlation or str(uuid.uuid4())
                 self._json(200, {
                     "request_id": correlation,
                     "correlation_id": correlation,

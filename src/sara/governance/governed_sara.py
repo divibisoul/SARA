@@ -40,7 +40,7 @@ class GovernedSARA:
             "radar_attached": self._radar is not None,
         }
 
-    def assimilate(self, proposal: dict, ctx=None) -> GovernanceDecision:
+    def assimilate(self, proposal: dict, ctx=None, *, correlation_id: str | None = None) -> GovernanceDecision:
         reasons: list[str] = []
 
         committee = self._committee.approve(proposal)
@@ -62,6 +62,11 @@ class GovernedSARA:
                 reasons.append("radar_below_threshold")
 
         accepted = len(reasons) == 0
+        # Existing governance remains sole authority; observer cannot change it.
+        try:
+            reflection=self._committee.reflect_governance_outcome(proposal,accepted,reasons,correlation_id or getattr(ctx,"cycle_id",None))
+        except Exception:
+            reflection={"status":"UNCONFIRMED","review_recommended":False,"advisory_only":True}
 
         if ctx is not None and hasattr(ctx, "emit_decision"):
             ctx.emit_decision({
@@ -69,15 +74,19 @@ class GovernedSARA:
                 "accepted": accepted,
                 "reasons": reasons,
                 "proposal_name": proposal.get("name", "unknown"),
+                **({"ouro_reflection":reflection} if reflection is not None else {}),
             })
 
-        return GovernanceDecision(
+        decision=GovernanceDecision(
             accepted=accepted,
             committee=committee,
             compliance=compliance.__dict__,
             radar=radar_out,
             reasons=reasons,
         )
+        # Original dataclass/serialized shape unchanged when option disabled.
+        if reflection is not None:decision.ouro_reflection=reflection
+        return decision
 
     def emit_trace(self, ctx) -> None:
         if hasattr(ctx, "record"):

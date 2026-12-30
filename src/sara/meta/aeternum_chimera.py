@@ -43,12 +43,12 @@ class AeternumChimeraBridge:
             "reversibility_authority": "ERU_Engine",
         }
 
-    def fuse_assessment(self, proposal: dict[str, Any], ctx: Any = None) -> dict[str, Any]:
+    def fuse_assessment(self, proposal: dict[str, Any], ctx: Any = None, *, correlation_id: str | None = None) -> dict[str, Any]:
         if not isinstance(proposal, dict):
             raise TypeError("proposal must be a dict")
 
         proposal_name = str(proposal.get("name", "unnamed")).strip() or "unnamed"
-        governance = self._governed.assimilate(proposal, ctx=ctx)
+        governance = self._governed.assimilate(proposal, ctx=ctx, correlation_id=correlation_id)
         snapshot_hash = self._eru.freeze(
             f"AETERNUM_CHIMERA::{proposal_name}",
             proposal,
@@ -64,9 +64,10 @@ class AeternumChimeraBridge:
                     "proposal": proposal_name,
                     "snapshot_hash": snapshot_hash,
                     "governance_accepted": governance.accepted,
+                    **({"ouro_reflection":governance.ouro_reflection} if hasattr(governance,"ouro_reflection") else {}),
                 },
                 status="EXECUTE",
-                correlation_id=proposal_name,
+                correlation_id=(correlation_id if hasattr(governance,"ouro_reflection") and correlation_id else proposal_name),
                 priority=80,
                 ttl=5_000,
             )
