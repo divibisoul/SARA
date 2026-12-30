@@ -1,0 +1,155 @@
+"""Authenticated owner observations -> canonical Sandhi fruit in SARA memory.
+
+No second ledger/database or inferred external truth: event transport is
+authenticated by the caller (OriginCirculationV3), the source attests its
+local effect, and the CCRO package evaluates the immutable records.
+"""
+from __future__ import annotations
+import base64
+import hashlib
+import json
+import re
+import threading
+from copy import deepcopy
+from typing import Any
+from ccro_cycle.matrix_cycles import make_fact, snapshot_digest
+from ccro_cycle.nested_foundations import create_nested_graph
+from ccro_cycle.sandhi_fruit import record_sandhi_fruit
+from ccro_cycle.sandhi_relations import record_contemporary_relation, project_fruit_network
+from ccro_cycle.sandhi_network import make_domain_event
+from sara.memory.regenerative_memory import RegenerativeMemory
+
+KIND="ccro.sandhi.observation@1.0.0"
+PREFIX="ccro:sandhi:"
+# Preserve the genesis anchor: changing it would invalidate every prior snapshot.
+GENESIS_SOURCE="58ed7210cd38af28a7a309a84342eaf651636bd3"
+ORIGINS={*(f"N0{i}" for i in range(1,8)),"SARA","CCRO","JEV"}
+ID=re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+REF=re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
+HEX=re.compile(r"^[0-9a-f]{64}$")
+PHASES=("BEGINNING","MIDDLE","END")
+STATES=("INPUT_RECEIVED","VALIDATED_AND_ROUTED","EFFECT_APPLIED")
+def encode(x:Any)->bytes:return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+def digest(x:Any)->str:return hashlib.sha256(encode(x)).hexdigest()
+def valid_text(s:Any,limit:int)->bool:return isinstance(s,str) and bool(s.strip()) and len(s)<=limit
+
+class SandhiObservationLedger:
+    """One append-only projection over the already-owned RegenerativeMemory."""
+    def __init__(self,memory:RegenerativeMemory):
+        self.memory=memory;self.lock=threading.RLock()
+    @staticmethod
+    def _input(origin,event_id,corr,data):
+        if origin not in ORIGINS or not isinstance(event_id,str) or not REF.fullmatch(event_id) or not isinstance(corr,str) or not REF.fullmatch(corr) or not isinstance(data,dict) or len(encode(data))>4096:raise ValueError("IDENTITY_OR_BOUND")
+        if set(data)!={"kind","cycle_id","next_cycle_id","prior_fruit_id","operation","operation_correlation_id","fruit_poles","phases"} or data["kind"]!=KIND:raise ValueError("SCHEMA")
+        if not all(isinstance(data[k],str) and ID.fullmatch(data[k]) for k in ("cycle_id","next_cycle_id")) or data["cycle_id"]==data["next_cycle_id"]:raise ValueError("CYCLE_IDENTITY")
+        if data["prior_fruit_id"] is not None and (not isinstance(data["prior_fruit_id"],str) or not re.fullmatch("SANDHI-FRUIT:[0-9a-f]{64}",data["prior_fruit_id"])):raise ValueError("PREDECESSOR")
+        if not all(isinstance(data[k],str) and REF.fullmatch(data[k]) for k in ("operation","operation_correlation_id")):raise ValueError("OPERATION")
+        poles=data["fruit_poles"]
+        if not isinstance(poles,dict) or set(poles)!={"structuring","manifesting"} or not all(valid_text(v,256) for v in poles.values()) or poles["structuring"]==poles["manifesting"]:raise ValueError("POLES")
+        phases=data["phases"]
+        if not isinstance(phases,list) or len(phases)!=3:raise ValueError("PHASES")
+        hashes=[]
+        for phase,name,state in zip(phases,PHASES,STATES):
+            if not isinstance(phase,dict) or set(phase)!={"phase","outcome","evidence"} or phase["phase"]!=name or phase["outcome"]!="OBSERVED":raise ValueError("INCOMPLETE_PHASE")
+            ev=phase["evidence"]
+            if not isinstance(ev,dict) or set(ev)!={"artifact_sha256","scope","state","measure"} or not isinstance(ev["artifact_sha256"],str) or not HEX.fullmatch(ev["artifact_sha256"]) or not valid_text(ev["scope"],160) or ev["state"]!=state or not isinstance(ev["measure"],dict) or len(encode(ev["measure"]))>512:raise ValueError("EVIDENCE")
+            hashes.append(ev["artifact_sha256"])
+        if len(set(hashes))!=3:raise ValueError("REPEATED_ARTIFACT")
+    @staticmethod
+    def _raw():
+        # A declared constitution anchor is a record of the source reference only.
+        return {"facts":[make_fact("SANDHI-ROOT-ANCHOR",encode({"ccro_commit":GENESIS_SOURCE,"scope":"constitution reference"}),"constitution-anchor")],
+            "interpretations":[],"links":[],"cursor":{"position":27,"step_id":"return","offset":0}}
+    def _load(self):
+        records={};raw=self._raw()
+        for v in self.memory.trail():
+            if not v.label.startswith(PREFIX):continue
+            s=v.state
+            if v.label.startswith(PREFIX+"cohort:"):
+                if not self.memory.verify_integrity(v.id) or not isinstance(s,dict) or s.get("schema")!="ccro.sandhi.cohort-memory/1" or v.label!=PREFIX+"cohort:"+s.get("relation_id",""):raise ValueError("INVALID_COHORT_GENEALOGY")
+                added=s.get("facts")
+                if not isinstance(added,list) or len(added)!=2 or added[-1].get("id")!=s["relation_id"] or json.loads(base64.b64decode(added[-1]["raw_b64"]))!=s.get("receipt"):raise ValueError("INVALID_COHORT_RECORD")
+                raw["facts"].extend(deepcopy(added))
+                if snapshot_digest(raw)!=s["snapshot_sha256"]:raise ValueError("COHORT_SNAPSHOT_HASH_MISMATCH")
+                continue
+            if not self.memory.verify_integrity(v.id) or not isinstance(s,dict) or s.get("schema")!="ccro.sandhi.memory/1" or v.label!=PREFIX+s.get("fruit_id","") or s["fruit_id"] in records:raise ValueError("INVALID_GENEALOGY")
+            added=s.get("facts")
+            if not isinstance(added,list) or len(added)!=4 or added[-1].get("id")!=s["fruit_id"] or json.loads(base64.b64decode(added[-1]["raw_b64"]))!=s.get("receipt"):raise ValueError("INVALID_RECORD")
+            raw["facts"].extend(deepcopy(added))
+            if snapshot_digest(raw)!=s["snapshot_sha256"]:raise ValueError("SNAPSHOT_HASH_MISMATCH")
+            records[s["fruit_id"]]=(v,s)
+        project_fruit_network(raw)
+        return raw,records
+    def relate_contemporaries(self,a,b,cohort_id,scope_id,foundation_refs,proof):
+        """Explicit trusted in-process declaration only; never infer from time.
+        No public endpoint, no implication of distributed transport or causality.
+        """
+        with self.lock:
+            raw,records=self._load()
+            if a==b or a not in records or b not in records or not isinstance(proof,dict) or len(encode(proof))>2048:
+                raise ValueError("COHORT_EVIDENCE")
+            if (proof.get("receipt_a")!=records[a][1]["receipt"]["record_sha256"] or proof.get("receipt_b")!=records[b][1]["receipt"]["record_sha256"]
+                    or not valid_text(proof.get("scope"),512)):
+                raise ValueError("COHORT_RECEIPT_BINDING")
+            relation_key=digest([*sorted((a,b)),cohort_id])
+            evidence_id="SANDHI-COHORT-EVIDENCE:"+relation_key
+            fact=make_fact(evidence_id,encode(proof),"trusted-explicit-cohort")
+            existing=next((f for f in raw["facts"] if f["id"]==evidence_id),None)
+            if existing is not None and existing!=fact:raise ValueError("COHORT_IDENTITY_CONFLICT")
+            if existing is None:raw["facts"].append(fact)
+            result=record_contemporary_relation(raw,fruit_a=a,fruit_b=b,cohort_id=cohort_id,scope_id=scope_id,evidence_fact_id=evidence_id,evidence_sha256=fact["sha256"],foundation_refs=foundation_refs)
+            receipt=result["receipt"]
+            if result["appended"]:
+                if len(self.memory.trail())>=512:raise ValueError("COHORT_SCOPE_CAPACITY")
+                self.memory.store({"schema":"ccro.sandhi.cohort-memory/1","relation_id":receipt["relation_id"],"facts":[fact,result["state"]["facts"][-1]],"receipt":receipt,"snapshot_sha256":snapshot_digest(result["state"])},label=PREFIX+"cohort:"+receipt["relation_id"])
+            self.memory.persist_if_configured()
+            return {"appended":result["appended"],"receipt":receipt,"network":project_fruit_network(result["state"])}
+    def _receipt(self,v,s,appended):
+        r=s["receipt"]
+        result={"status":"SANDHI_COMMIT","domain_events":["DHARMA_CHECK","SANDHI_COMMIT"],"appended":appended,"local_record_complete":True,"owner_attested":True,
+            "fruit_id":s["fruit_id"],"record_sha256":r["record_sha256"],"snapshot_sha256":s["snapshot_sha256"],"version_id":v.id,
+            "external_execution_verified":False,"canonical_promotion":False}
+        # The commit event is evidence-bound; a complete recovery trace is not
+        # claimed without an observed pause and bounded triune checks.
+        result["recovery_trace_verified"]=False
+        result["domain_events_scope"]="SEMANTIC_LABELS_NOT_PROVEN_RECOVERY_TRACE"
+        result["domain_event"]=make_domain_event(event_type="SANDHI_COMMIT",cycle_id=r["cycle_id"],instance_id=r["instance_id"],sequence=2,origin=s["owner"],target="CCRO" if s["owner"]!="CCRO" else "SARA",direction="INTERNAL",scale="MESO",evidence_fact_id=s["facts"][2]["id"],evidence_sha256=s["facts"][2]["sha256"],fruit_id=s["fruit_id"])
+        try:
+            persisted=self.memory.persist_if_configured()
+            result["durability_state"]="FILE_PERSISTED_NOT_RESTART_VERIFIED" if persisted else "PROCESS_LOCAL_NOT_DURABLE"
+        except Exception:
+            result.update(status="UNCONFIRMED",domain_events=["DHARMA_CHECK","SPANDA_PULSE"],durability_state="PERSISTENCE_UNCONFIRMED",local_record_complete=True)
+        return result
+    def observe(self,origin,event_id,corr,data):
+        try:
+            self._input(origin,event_id,corr,data)
+            with self.lock:
+                raw,records=self._load()
+                instance=origin.lower()
+                fid="SANDHI-FRUIT:"+digest([instance,data["cycle_id"]])
+                incoming=digest({"origin":origin,"data":data})
+                if fid in records:
+                    v,old=records[fid]
+                    if incoming!=old["observation_sha256"]:raise ValueError("FRUIT_IDENTITY_CONFLICT")
+                    return self._receipt(v,old,False)
+                if len(records)>=128:raise ValueError("FRUIT_SCOPE_CAPACITY")
+                graph=create_nested_graph(instance,"component",origin)
+                prev=None;phases=[];added=[]
+                for i,phase in enumerate(data["phases"]):
+                    fact_id=f"SANDHI-OBS:{origin}:{data['cycle_id']}:{i}"
+                    # Evidence is the authenticated owner's scoped declaration,
+                    # not reconstructed raw payload or external verification.
+                    fact=make_fact(fact_id,encode({"origin":origin,"operation":data["operation"],"operation_correlation_id":data["operation_correlation_id"],"phase":phase}),f"{origin}:{data['operation']}")
+                    added.append(fact)
+                    phases.append({"phase":phase["phase"],"evidence_fact_id":fact_id,"evidence_sha256":fact["sha256"],"outcome":"OBSERVED","previous_evidence_fact_id":prev})
+                    prev=fact_id
+                raw["facts"].extend(added)
+                result=record_sandhi_fruit(graph,raw,instance_id=instance,cycle_id=data["cycle_id"],next_cycle_id=data["next_cycle_id"],prior_fruit_id=data["prior_fruit_id"],fruit_poles=data["fruit_poles"],phases=phases)
+                if not result["appended"] or result["receipt"]["fruit_id"]!=fid:raise ValueError("FRUIT_RECORD_NOT_APPENDED")
+                added.append(result["state"]["facts"][-1])
+                s={"schema":"ccro.sandhi.memory/1","owner":origin,"fruit_id":fid,"observation_sha256":incoming,"event_id":event_id,"event_correlation_id":corr,
+                   "facts":added,"receipt":result["receipt"],"snapshot_sha256":snapshot_digest(result["state"])}
+                v=self.memory.store(s,label=PREFIX+fid)
+                return self._receipt(v,s,True)
+        except (ValueError,TypeError,KeyError,AttributeError) as exc:
+            return {"status":"REJECTED","domain_events":["SPANDA_PULSE"],"appended":False,"local_record_complete":False,"reason":str(exc)[:128],"external_execution_verified":False}

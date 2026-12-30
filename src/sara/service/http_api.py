@@ -734,7 +734,12 @@ class SaraHTTPServer(ThreadingHTTPServer):
             keys={pair:key for pair,key in keys.items() if key}
             excluded=[self.n01_circulation_key]+[os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY","SOUL_LOGICAL_SARA_GATEWAY_KEY","SOUL_LOGICAL_CCRO_GATEWAY_KEY","SOUL_LOGICAL_JEV_GATEWAY_KEY")]
             if any(key in excluded for key in keys.values()):raise ValueError("CIRCULATION_REQUIRES_DISTINCT_KEYS")
-            if keys:self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys)
+            if keys:
+                fruit_observer=None
+                if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
+                    from sara.ccro.sandhi_observation import SandhiObservationLedger
+                    fruit_observer=SandhiObservationLedger(sara_system.components["memory"])
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=fruit_observer)
         super().__init__(address, SaraHTTPHandler)
 
 
