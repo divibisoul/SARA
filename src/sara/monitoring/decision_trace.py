@@ -62,12 +62,14 @@ class DecisionTrace:
                 hash=h,
             )
             self._entries.append(entry)
-            return entry
+            return copy.deepcopy(entry)
 
     def verify(self) -> bool:
         with self._lock:
             prev = "GENESIS"
-            for e in self._entries:
+            for index, e in enumerate(self._entries):
+                if e.index != index or e.prev_hash != prev:
+                    return False
                 expected = chain_hash(prev, e.decision)
                 if expected != e.hash:
                     return False
@@ -77,9 +79,9 @@ class DecisionTrace:
     def query(self, filters: Optional[dict] = None) -> list[TraceEntry]:
         with self._lock:
             if not filters:
-                return list(self._entries)
-            return [e for e in self._entries
-                    if all(e.decision.get(k) == v for k, v in filters.items())]
+                return copy.deepcopy(self._entries)
+            return copy.deepcopy([e for e in self._entries
+                    if all(e.decision.get(k) == v for k, v in filters.items())])
 
     def is_ipfs_ready(self) -> bool:
         return bool(os.getenv("SARA_IPFS_API_URL", "").strip())
