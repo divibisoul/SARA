@@ -1,0 +1,9 @@
+# SARA — iniciativa independente por mediação N01
+Predecessores: SARA #57 `7223ed23fe27dfd92a9612001b9dd8f2782f14a0`; N01 #115 `1bb54978733936238d2af1107d623c7ee204e057`. O serviço histórico /v1/external/capability não é removido. O novo endpoint **local do dono SARA**, /v1/mesh/task, não é anunciado como capacidade nativa N0 nem liberado aos consumidores do relay SARA.
+- Fundamento: SARA inicia uma relação em seu próprio domínio; a iniciativa inversa não emerge automaticamente de uma resposta.
+- Princípio: atribuir origem, preservação de identidade, troca autorizada e transformar resultado em evidência.
+- Lei: contrato, correlation_id, task_id, assinatura, digest da solicitação, destino lógico/físico e escopo devem corresponder. Nenhum desvio, redirecionamento, resposta não autenticada, operação não autorizada, ou repetição de efeito incerto.
+- Regra: habilitar `SOUL_SARA_OUTBOUND_MESH=true` com `SOUL_SARA_OUTBOUND_KEY` distinta de SARA_API_TOKEN e Mesh; `SOUL_MESH_N01_URL` loopback explícito. App SARA inicia via bearer proprietário, N01 assina e encaminha somente operações delimitadas. A validação existente CC–RO permanece intacta; DecisionTrace recebe hash e estado em armazenamento PROCESS_LOCAL, sem cópia de dados da tarefa.
+- Fruto: N01 aceitação de fila, N03 transformação PCM, N06 recepção de contexto, N07 quadrados CPU e JEV validação estrutural, em processos de laboratório; não é garantia de persistência ou IA paga.
+- Autoimunidade/evolução: teste de assinatura, alvo, origem, replay, contrato e resultado incorreto. Próximo degrau: autenticar iniciativas independentes de CC–RO e JEV, conectar eventos e efeito durável com prova, investigar N02/N04/N05 sem custos adicionais. Retroalimentar genealogia sem apagar.
+- Reversão: desabilitar a flag/chave e reverter somente o candidato; não muda main e não cria outra autoridade.

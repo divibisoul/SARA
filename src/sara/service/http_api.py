@@ -20,6 +20,7 @@ from sara.bootstrap import SaraSystem, build_default_system
 from sara.contracts.federation import FederationIdentity, CapabilityDescriptor
 from sara.meta.soul_federation import federation_manifest, SARA_OPERATIONS
 from sara.meta.n02_external_capability import N02ExternalCapabilityAdapter
+from sara.meta.sara_outbound_mesh import SaraOutboundMesh, MeshTaskError
 from sara.rgo.contracts import RGOValidationError
 from sara.memory.continuity_ledger import ContinuityLedgerError
 
@@ -459,6 +460,21 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                     "authority": "AeternumChimeraBridge",
                     "assessment": result,
                 })
+                return
+
+            if path == "/v1/mesh/task":
+                if set(body) != {"target", "capability", "task_id", "payload"}:
+                    raise SaraAPIError(422, "SARA_TASK_CONTRACT_INVALID", "Campos de tarefa inválidos.")
+                correlation = self.headers.get("X-Correlation-ID", "").strip()
+                trace = system.components["trace"]
+                try:
+                    client = SaraOutboundMesh.from_environment()
+                    receipt = client.initiate(target=body["target"], capability=body["capability"], task_id=body["task_id"], correlation_id=correlation, payload=body["payload"])
+                except MeshTaskError as exc:
+                    trace.log({"cycle_id": correlation, "kind": "sara.mesh.task", "status": exc.code})
+                    raise SaraAPIError(exc.status, exc.code, "Tarefa recusada ou resultado não confirmado; sem repetição automática.") from exc
+                entry = trace.log({"cycle_id": correlation, "kind": "sara.mesh.task", "status": receipt["state"], "origin": "SARA", "target": receipt["target"], "capability": receipt["capability"], "task_id": receipt["task_id"], "request_sha256": receipt["request_sha256"], "response_id": receipt["response_id"], "effect": receipt["effect"]})
+                self._json(200, {"operation": "sara.mesh.task", "correlation_id": correlation, "receipt": receipt, "trace_hash": entry.hash, "trace_integrity": trace.verify(), "trace_storage": "PROCESS_LOCAL"})
                 return
 
             if path == "/v1/mesh/probe":
