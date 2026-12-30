@@ -85,3 +85,43 @@ def test_explicit_cohort_reciprocity_and_reload(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         after.relate_contemporaries(a["fruit_id"],b["fruit_id"],"test-cohort","local-test",common,{**proof,"scope":"different"})
+
+def test_n01_legacy_observation_uses_shared_authority_and_signed_reply(monkeypatch,tmp_path):
+    import hmac,json,threading,urllib.request,urllib.error
+    from sara.service.http_api import create_server
+    key="local-n01-owner-fixture-key-xxxxxxxx";token="local-sara-owner-fixture-token-xxxx"
+    monkeypatch.setenv("SARA_API_TOKEN",token)
+    monkeypatch.setenv("SOUL_N01_CIRCULATION_ENABLED","true")
+    monkeypatch.setenv("SOUL_N01_CIRCULATION_KEY",key)
+    monkeypatch.setenv("SOUL_ORIGIN_CIRCULATION_V3_ENABLED","true")
+    monkeypatch.setenv("SOUL_CIRCULATION_N02_CCRO_KEY","independent-n02-fixture-key-xxxxxxxx")
+    monkeypatch.setenv("SOUL_SANDHI_OBSERVATION_ENABLED","true")
+    monkeypatch.setenv("SARA_MEMORY_PERSIST_PATH",str(tmp_path/"memory.json"))
+    server=create_server("127.0.0.1",0,fail_closed=True)
+    t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
+    try:
+        def post(mid,target="CCRODomainAdapter",sign=key):
+            corr="corr-"+mid
+            body={"source":"N01","target":target,"type":"soul.event.observation@1.0.0","message_id":mid,"correlation_id":corr,"priority":85,"ttl":30000,"vagus_version":"1.0","payload":observation("n01cycle","n01next")}
+            raw=json.dumps(body,separators=(",",":")).encode()
+            mac=hmac.new(sign.encode(),raw,hashlib.sha256).hexdigest()
+            req=urllib.request.Request(f"http://127.0.0.1:{server.server_port}/v1/vagus",data=raw,method="POST",headers={"Authorization":"Bearer "+token,"X-Correlation-ID":corr,"Content-Type":"application/json","X-N01-Circulation-Hmac":mac})
+            try:
+                with urllib.request.urlopen(req,timeout=20) as response:
+                    data=response.read()
+                    expected=hmac.new(key.encode(),("receipt:"+hashlib.sha256(raw).hexdigest()+":").encode()+data,hashlib.sha256).hexdigest()
+                    assert response.headers["X-N01-Circulation-Receipt-Hmac"]==expected
+                    return response.status,json.loads(data)
+            except urllib.error.HTTPError as err:return err.code,json.loads(err.read())
+        assert post("badkey",sign="not-the-key")[0]==403
+        wrong=post("wrong-target",target="SARA")[1]["event_receipt"]
+        assert wrong["sandhi"]["status"]=="NOT_ENABLED_OR_WRONG_OWNER"
+        first=post("first")[1]["event_receipt"]["sandhi"]
+        assert first["status"]=="SANDHI_COMMIT" and first["appended"]
+        second=post("second")[1]["event_receipt"]["sandhi"]
+        assert second["status"]=="SANDHI_COMMIT" and not second["appended"]
+        assert first["fruit_id"]==second["fruit_id"]
+        assert server.origin_circulation.fruit_observer is server.sandhi_observer
+        assert len(server.sandhi_observer._load()[1])==1
+    finally:
+        server.shutdown();server.server_close();t.join(timeout=5)

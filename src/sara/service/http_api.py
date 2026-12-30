@@ -524,6 +524,14 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                     result=receiver.receive(body)
                 except CirculationError as exc:
                     raise SaraAPIError(exc.status,exc.code,"Recepção/controle delimitado recusado.") from exc
+                # The exact legacy body HMAC, source, correlation and owner receipt
+                # are already checked. Do not promote generic event acceptance.
+                if body.get("type")==N01_EVENT and body.get("payload",{}).get("kind")=="ccro.sandhi.observation@1.0.0":
+                    receipt=result.get("event_receipt",{})
+                    if body.get("target")=="CCRODomainAdapter" and receipt.get("consumer")=="CCRO" and receipt.get("state")=="CONSUMED" and receipt.get("ccro_validation") is True and server.sandhi_observer is not None:
+                        receipt["sandhi"]=server.sandhi_observer.observe("N01",body["message_id"],body["correlation_id"],body["payload"])
+                    else:
+                        receipt["sandhi"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"local_record_complete":False}
                 self._json(200,result)
                 return
 
@@ -722,6 +730,10 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.sara_system = sara_system
         self.n01_circulation = None
         self.origin_circulation = None
+        self.sandhi_observer = None
+        if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
+            from sara.ccro.sandhi_observation import SandhiObservationLedger
+            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"])
         self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
         if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
             key=self.n01_circulation_key
@@ -735,11 +747,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
             excluded=[self.n01_circulation_key]+[os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY","SOUL_LOGICAL_SARA_GATEWAY_KEY","SOUL_LOGICAL_CCRO_GATEWAY_KEY","SOUL_LOGICAL_JEV_GATEWAY_KEY")]
             if any(key in excluded for key in keys.values()):raise ValueError("CIRCULATION_REQUIRES_DISTINCT_KEYS")
             if keys:
-                fruit_observer=None
-                if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
-                    from sara.ccro.sandhi_observation import SandhiObservationLedger
-                    fruit_observer=SandhiObservationLedger(sara_system.components["memory"])
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=fruit_observer)
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer)
         super().__init__(address, SaraHTTPHandler)
 
 
