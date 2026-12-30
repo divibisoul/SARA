@@ -756,7 +756,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
                         client=LogicalGatewayClient(owner,os.environ["SOUL_MESH_N01_URL"],os.environ[f"SOUL_LOGICAL_{owner}_GATEWAY_KEY"])
                         return LogicalSource(owner,sara_system.components["vagus_bus"],client.dispatch)
                     self.logical_owner_observer=LogicalOwnerObservations(source_factory)
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer)
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true")
         super().__init__(address, SaraHTTPHandler)
 
     def server_close(self):
