@@ -27,6 +27,7 @@ class N01CirculationReceiver:
         self._seen={}
         self._budget={target:{"limit":8,"used":0,"expires":0.0} for target in TARGETS}
         self._receipts={}
+        self._admitted={}
         for target in TARGETS:
             bus.subscribe(EVENT,self._consume_observation,target=target)
             bus.subscribe(CONTROL,self._apply_control,target=target)
@@ -39,7 +40,7 @@ class N01CirculationReceiver:
 
     def _consume_observation(self,event):
         name=event["target_module"]
-        if name not in TARGETS or event["source_module"]!="N01": return
+        if name not in TARGETS or event["source_module"]!="N01" or self._admitted.get(event["event_id"])!=(name,EVENT,event["correlation_id"]): return
         receipt={"state":"CONSUMED","consumer":TARGETS[name],"eventId":event["event_id"],"correlationId":event["correlation_id"],"scope":"PROCESS_LOCAL_SUBSCRIBER"}
         if name=="CCRODomainAdapter":
             result=self.ccro_domain.validate(correlation_id=event["correlation_id"])
@@ -52,11 +53,12 @@ class N01CirculationReceiver:
 
     def _apply_control(self,event):
         name=event["target_module"]
-        if name not in TARGETS or event["source_module"]!="N01":return
+        if name not in TARGETS or event["source_module"]!="N01" or self._admitted.get(event["event_id"])!=(name,CONTROL,event["correlation_id"]):return
         state=self._window(name)
         before=state["limit"]
         after=max(1,math.floor(8*event["payload"]["processingRateFactor"]))
-        state.update(limit=after,used=0,expires=self.clock()+10)
+        if before!=after:
+            state.update(limit=after,used=0,expires=self.clock()+10)
         entry=self.trace.log({"kind":"soul.vagus.regulated","consumer":TARGETS[name],"cycle_id":event["correlation_id"],"command_id":event["event_id"],"before":before,"after":after,"scope":"OBSERVATION_ADMISSION_ONLY"})
         self._receipts[event["event_id"]]={"state":"APPLIED" if before!=after else "NO_EFFECT","target":TARGETS[name],"commandId":event["event_id"],"causationId":event["correlation_id"],"effect":"OBSERVATION_ADMISSION_LIMIT","before":before,"after":after,"ttl_seconds":10,"trace_hash":entry.hash}
 
@@ -81,9 +83,12 @@ class N01CirculationReceiver:
                 state=self._window(target)
                 if state["used"]>=state["limit"]:raise CirculationError("CIRCULATION_RATE_LIMIT",429)
                 state["used"]+=1
+            self._admitted[mid]=(target,typ,corr)
             try:
                 event=self.bus.publish_sync("N01",target,typ,p,status="EXECUTE",correlation_id=corr,message_id=mid,priority=body["priority"],ttl=body["ttl"],causation_id=corr if typ==CONTROL else None)
                 receipt=self._receipts.pop(mid,None)
                 if receipt is None:raise CirculationError("CIRCULATION_SUBSCRIBER_UNCONFIRMED",502)
                 return {"operation":"vagus","event":event,("event_receipt" if typ==EVENT else "control_receipt"):receipt}
-            finally:self._receipts.pop(mid,None)
+            finally:
+                self._receipts.pop(mid,None)
+                self._admitted.pop(mid,None)
