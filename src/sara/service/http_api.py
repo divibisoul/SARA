@@ -763,7 +763,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
             if not isinstance(lineage_plan,dict):raise ValueError("GUARDED_LINEAGE_PLAN_SHAPE")
         if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
             from sara.ccro.sandhi_observation import SandhiObservationLedger
-            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"],review_trace=sara_system.components["trace"],rule_cases_enabled=os.getenv("SOUL_SANDHI_RULE_CASES_ENABLED")=="true")
+            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"],review_trace=sara_system.components["trace"],rule_cases_enabled=os.getenv("SOUL_SANDHI_RULE_CASES_ENABLED")=="true",identity_registration_enabled=os.getenv("SOUL_SANDHI_IDENTITY_REGISTRATION_ENABLED","true")!="false")
         self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
         if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
             key=self.n01_circulation_key

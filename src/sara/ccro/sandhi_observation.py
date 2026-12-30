@@ -38,9 +38,10 @@ def valid_text(s:Any,limit:int)->bool:return isinstance(s,str) and bool(s.strip(
 
 class SandhiObservationLedger:
     """One append-only projection over the already-owned RegenerativeMemory."""
-    def __init__(self,memory:RegenerativeMemory,review_trace=None,rule_cases_enabled=False):
+    def __init__(self,memory:RegenerativeMemory,review_trace=None,rule_cases_enabled=False,identity_registration_enabled=True):
         self.memory=memory;self.lock=threading.RLock();self.review_trace=review_trace
         self.rule_cases_enabled=rule_cases_enabled
+        self.identity_registration_enabled=identity_registration_enabled
     @staticmethod
     def _input(origin,event_id,corr,data):
         if origin not in ORIGINS or not isinstance(event_id,str) or not REF.fullmatch(event_id) or not isinstance(corr,str) or not REF.fullmatch(corr) or not isinstance(data,dict) or len(encode(data))>4096:raise ValueError("IDENTITY_OR_BOUND")
@@ -93,6 +94,47 @@ class SandhiObservationLedger:
             records[s["fruit_id"]]=(v,s)
         project_fruit_network(raw)
         return raw,records
+    def _prepare_identity(self,s,raw):
+        # The native fruit already exists. Metadata failure must never hide or
+        # repeat its effect. Store one version, with an explicit pending gap.
+        if not self.identity_registration_enabled:
+            s["identity_registration_status"]="LAW_REGISTRATION_PENDING"
+            s["identity_registration_reason"]="ROLLBACK_DISABLED"
+            return
+        try:
+            from ccro_cycle.sandhi_identity import register_identity
+            record=register_identity(raw,s["receipt"],owner=s["owner"],domain_events=s.get("domain_events"))
+            s["identity_registration"]=record
+            s["identity_registration_status"]="LOCAL_IDENTITY_REGISTERED"
+        except Exception:
+            s["identity_registration_status"]="LAW_REGISTRATION_PENDING"
+            s["identity_registration_reason"]="REGISTRATION_DERIVATION_UNCONFIRMED"
+
+    @staticmethod
+    def _identity_view_record(raw,s):
+        from ccro_cycle.sandhi_identity import verify_identity,project_identity
+        status=s.get("identity_registration_status")
+        if status=="LOCAL_IDENTITY_REGISTERED":
+            return verify_identity(raw,s["receipt"],s.get("identity_registration"),owner=s["owner"],domain_events=s.get("domain_events"))
+        if "identity_registration" in s:
+            raise ValueError("UNEXPECTED_IDENTITY_METADATA")
+        if status not in (None,"LAW_REGISTRATION_PENDING"):
+            raise ValueError("UNKNOWN_IDENTITY_REGISTRATION_STATE")
+        result=project_identity(raw,s["receipt"],owner=s["owner"],domain_events=s.get("domain_events"))
+        if status=="LAW_REGISTRATION_PENDING":
+            if s.get("identity_registration_reason") not in ("ROLLBACK_DISABLED","REGISTRATION_DERIVATION_UNCONFIRMED"):
+                raise ValueError("INVALID_IDENTITY_PENDING_REASON")
+            result["registration_state"]="LAW_REGISTRATION_PENDING"
+            result["pending_reason"]=s["identity_registration_reason"]
+        return result
+
+    def identity_view(self,fruit_id):
+        """Read-only; never backfill historical records or reapply an effect."""
+        with self.lock:
+            raw,records=self._load()
+            if fruit_id not in records:raise ValueError("UNKNOWN_IDENTITY_FRUIT")
+            return self._identity_view_record(raw,records[fruit_id][1])
+
     def relate_contemporaries(self,a,b,cohort_id,scope_id,foundation_refs,proof):
         """Explicit trusted in-process declaration only; never infer from time.
         No public endpoint, no implication of distributed transport or causality.
@@ -180,7 +222,7 @@ class SandhiObservationLedger:
             if fid in records:
                 v,old=records[fid]
                 if old["observation_sha256"]!=incoming or "recovery_trace" not in old:raise ValueError("RECOVERY_IDENTITY_CONFLICT")
-                return self._receipt(v,old,False)
+                return self._receipt(v,old,False,raw)
             if len(records)>=128:raise ValueError("FRUIT_SCOPE_CAPACITY")
             graph=create_nested_graph(instance,"MESO",owner)
             added=[];phases=[];prev=None
@@ -203,6 +245,7 @@ class SandhiObservationLedger:
                 "recovery_proof":{"pause":pause,"check":check,"effect":effect},"domain_events":events,"recovery_trace":trace}
             self._verify_recovery_record(s,result["state"])
             if reservation is not None:s["lineage_reservation"]=deepcopy(reservation)
+            self._prepare_identity(s,result["state"])
             v=self.memory.store(s,label=PREFIX+fid)
             case_state=None
             if self.rule_cases_enabled and (reservation is None or reservation["role"]=="B"):
@@ -224,12 +267,12 @@ class SandhiObservationLedger:
                             # the native effect or retry it; preserve its fruit.
                             case_state="UNCONFIRMED_CASE_METADATA"
                 else:case_state="LACUNA_CASE_CAPACITY"
-            receipt=self._receipt(v,s,True)
+            receipt=self._receipt(v,s,True,result["state"])
             if case_state is not None:
                 receipt["rule_cases_status"]=case_state if receipt["status"]=="SANDHI_COMMIT" else "UNCONFIRMED_PERSISTENCE"
             return receipt
 
-    def _receipt(self,v,s,appended):
+    def _receipt(self,v,s,appended,raw):
         r=s["receipt"]
         result={"status":"SANDHI_COMMIT","domain_events":["DHARMA_CHECK","SANDHI_COMMIT"],"appended":appended,"local_record_complete":True,"owner_attested":True,
             "fruit_id":s["fruit_id"],"record_sha256":r["record_sha256"],"snapshot_sha256":s["snapshot_sha256"],"version_id":v.id,
@@ -248,6 +291,16 @@ class SandhiObservationLedger:
         except Exception:
             result.update(status="UNCONFIRMED",durability_state="PERSISTENCE_UNCONFIRMED",local_record_complete=True)
             if "recovery_trace" not in s:result["domain_events"]=["DHARMA_CHECK","SPANDA_PULSE"]
+        # Signed existing receipt carries a compact status; no raw data or
+        # new capability is exported. Invalid metadata does not erase facts.
+        try:
+            identity=self._identity_view_record(raw,s)
+            state=s.get("identity_registration_status","LEGACY_REGISTRATION_LACUNA")
+            result["identity_registration_status"]=state if result["status"]=="SANDHI_COMMIT" else "LAW_REGISTRATION_PENDING"
+            if identity["registered"] and result["status"]=="SANDHI_COMMIT":
+                result["identity_registration_sha256"]=identity["registration_sha256"]
+        except Exception:
+            result["identity_registration_status"]="LAW_REGISTRATION_PENDING"
         witness=self.memory.mem0_history_status()
         if witness["status"]!="OPTION_DISABLED":
             result["mem0_history_projection"]=witness
@@ -409,7 +462,7 @@ class SandhiObservationLedger:
                 if fid in records:
                     v,old=records[fid]
                     if incoming!=old["observation_sha256"]:raise ValueError("FRUIT_IDENTITY_CONFLICT")
-                    return self._receipt(v,old,False)
+                    return self._receipt(v,old,False,raw)
                 if len(records)>=128:raise ValueError("FRUIT_SCOPE_CAPACITY")
                 graph=create_nested_graph(instance,"component",origin)
                 prev=None;phases=[];added=[]
@@ -427,7 +480,8 @@ class SandhiObservationLedger:
                 added.append(result["state"]["facts"][-1])
                 s={"schema":"ccro.sandhi.memory/1","owner":origin,"fruit_id":fid,"observation_sha256":incoming,"event_id":event_id,"event_correlation_id":corr,
                    "facts":added,"receipt":result["receipt"],"snapshot_sha256":snapshot_digest(result["state"])}
+                self._prepare_identity(s,result["state"])
                 v=self.memory.store(s,label=PREFIX+fid)
-                return self._receipt(v,s,True)
+                return self._receipt(v,s,True,result["state"])
         except (ValueError,TypeError,KeyError,AttributeError) as exc:
             return {"status":"REJECTED","domain_events":["SPANDA_PULSE"],"appended":False,"local_record_complete":False,"reason":str(exc)[:128],"external_execution_verified":False}
