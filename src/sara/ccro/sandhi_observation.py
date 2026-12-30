@@ -21,6 +21,9 @@ from sara.memory.regenerative_memory import RegenerativeMemory
 
 KIND="ccro.sandhi.observation@1.0.0"
 PREFIX="ccro:sandhi:"
+OPPOSITE_REVIEW_KIND="ccro.sandhi.opposite-gate.request@1.0.0"
+OPPOSITE_REVIEW_PREFIX="ccro:opposite-review:"
+OPPOSITE_REVIEW_LIMIT=64
 # Preserve the genesis anchor: changing it would invalidate every prior snapshot.
 GENESIS_SOURCE="58ed7210cd38af28a7a309a84342eaf651636bd3"
 ORIGINS={*(f"N0{i}" for i in range(1,8)),"SARA","CCRO","JEV"}
@@ -35,8 +38,8 @@ def valid_text(s:Any,limit:int)->bool:return isinstance(s,str) and bool(s.strip(
 
 class SandhiObservationLedger:
     """One append-only projection over the already-owned RegenerativeMemory."""
-    def __init__(self,memory:RegenerativeMemory):
-        self.memory=memory;self.lock=threading.RLock()
+    def __init__(self,memory:RegenerativeMemory,review_trace=None):
+        self.memory=memory;self.lock=threading.RLock();self.review_trace=review_trace
     @staticmethod
     def _input(origin,event_id,corr,data):
         if origin not in ORIGINS or not isinstance(event_id,str) or not REF.fullmatch(event_id) or not isinstance(corr,str) or not REF.fullmatch(corr) or not isinstance(data,dict) or len(encode(data))>4096:raise ValueError("IDENTITY_OR_BOUND")
@@ -181,6 +184,121 @@ class SandhiObservationLedger:
         if witness["status"]!="OPTION_DISABLED":
             result["mem0_history_projection"]=witness
         return result
+    @staticmethod
+    def opposite_rejected(status,reason):
+        return {"status":status,"reason":reason,"review_record_appended":False,
+                "state_mutated":False,"inherited":False,"canonical_promotion":False,
+                "external_execution_verified":False,"native_effect_replayed":False}
+
+    @staticmethod
+    def _opposite_fact_refs(request):
+        """Collect only typed references; canonical gate checks actual shape."""
+        refs=[]
+        def one(value):
+            if isinstance(value,dict) and isinstance(value.get("fact_id"),str):
+                refs.append(value["fact_id"])
+        one(request.get("factual_anchor"))
+        comp=request.get("comprehension")
+        if isinstance(comp,dict):one(comp.get("previous_layer"))
+        ep=request.get("epistemology")
+        if isinstance(ep,dict) and isinstance(ep.get("source_refs"),list):
+            for value in ep["source_refs"]:one(value)
+        fruit=request.get("fruto_dual")
+        if isinstance(fruit,dict):
+            for item in fruit.values():
+                if isinstance(item,dict) and isinstance(item.get("case_fact_id"),str):refs.append(item["case_fact_id"])
+        return refs
+
+    def review_opposite(self,origin,event_id,corr,data):
+        """Trusted ingress after owner authentication; review, never redo the effect.
+
+        The canonical raw state is reloaded from this ledger, not the caller.
+        Opposite review metadata shares RegenerativeMemory but is intentionally
+        outside PREFIX, so no review can become a Sandhi fact or predecessor.
+        """
+        reject=self.opposite_rejected
+        try:
+            from ccro_cycle.opposite_gate import assess_opposite_gate,SCHEMA
+            from sara.ccro.domain_adapter import CCRO_SOURCE_COMMIT
+            if (origin not in ORIGINS or not isinstance(event_id,str) or not REF.fullmatch(event_id)
+                    or not isinstance(corr,str) or not REF.fullmatch(corr) or not isinstance(data,dict)
+                    or set(data)!={"kind","request"} or data["kind"]!=OPPOSITE_REVIEW_KIND or len(encode(data))>4096
+                    or not isinstance(data["request"],dict)):
+                return reject("BLOCKED","INVALID_REVIEW_REQUEST")
+            request=deepcopy(data["request"])
+            if request.get("schema")!=SCHEMA or not isinstance(request.get("local_fruit_id"),str):
+                return reject("BLOCKED","INVALID_REVIEW_REQUEST")
+            with self.lock:
+                if self.review_trace is None or self.review_trace.verify() is not True or not self.memory.verify_history_integrity():
+                    return reject("BLOCKED","REVIEW_RUNTIME_INTEGRITY_REQUIRED")
+                raw,records=self._load();snapshot=snapshot_digest(raw);fid=request["local_fruit_id"]
+                known=records.get(fid)
+                if known is None or known[1]["owner"]!=origin:
+                    return reject("BLOCKED","FRUIT_NOT_AUTHORIZED_OR_UNKNOWN")
+                _,state=known;r=state["receipt"]
+                if request.get("instance_id")!=r["instance_id"] or request.get("cycle_id")!=r["cycle_id"]:
+                    return reject("BLOCKED","REVIEW_FRUIT_IDENTITY_MISMATCH")
+                # No authority to read another owner's private fact by guessing its
+                # hash; typed cohort evidence is permitted only for this fruit.
+                allowed={f["id"] for _,s in records.values() if s["owner"]==origin for f in s["facts"]}
+                for fact in raw["facts"]:
+                    if fact["id"].startswith("SANDHI-COHORT:"):
+                        relation=json.loads(base64.b64decode(fact["raw_b64"],validate=True))
+                        if fid in (relation["fruit_a"],relation["fruit_b"]):allowed.update((fact["id"],relation["evidence_fact_id"]))
+                if any(ref not in allowed for ref in self._opposite_fact_refs(request)):
+                    return reject("BLOCKED","REVIEW_FACT_SCOPE_NOT_AUTHORIZED")
+                graph=create_nested_graph(r["instance_id"],"MESO" if "recovery_trace" in state else "component",origin)
+                result=assess_opposite_gate(graph,raw,request)
+                if (snapshot_digest(raw)!=snapshot or not isinstance(result,dict)
+                        or result.get("source_snapshot_sha256")!=snapshot or result.get("state_mutated") is not False
+                        or result.get("inherited") is not False or result.get("canonical_promotion") is not False
+                        or result.get("external_execution_verified") is not False or result.get("runtime_activation") is not False
+                        or result.get("state_evolution")!="CANDIDATA" or result.get("status") not in ("LACUNA","BLOCKED","LOCAL_RECORD_LINKAGE_VERIFIED")
+                        or result.get("review_sha256")!=digest({k:value for k,value in result.items() if k!="review_sha256"})):
+                    return reject("BLOCKED","REVIEW_CONTRACT_INVALID")
+                request_hash=digest(request);graph_hash=digest(graph)
+                review_id="OPPOSITE-REVIEW:"+digest([origin,fid,request_hash,snapshot,graph_hash,CCRO_SOURCE_COMMIT])
+                label=OPPOSITE_REVIEW_PREFIX+review_id
+                reply={"status":result["status"],"review":result,"review_id":review_id,
+                       "review_record_appended":False,"state_mutated":False,"inherited":False,
+                       "canonical_promotion":False,"external_execution_verified":False,"native_effect_replayed":False}
+                trace_entry=self.review_trace.log({"event":"ccro.opposite.review","correlation_id":corr,"event_id":event_id,
+                         "owner":origin,"fruit_id":fid,"review_id":review_id,"status":result["status"],
+                         "review_sha256":result["review_sha256"],"source_snapshot_sha256":snapshot,"ccro_commit":CCRO_SOURCE_COMMIT})
+                if self.review_trace.verify() is not True:return reject("BLOCKED","REVIEW_RUNTIME_INTEGRITY_REQUIRED")
+                # A canonical blocked review is recorded in DecisionTrace only.
+                # Malformed/unauthorized attempts never enter persisted review metadata.
+                if result["status"]=="BLOCKED":return reply
+                versions=self.memory.trail()
+                existing=[v for v in versions if v.label==label]
+                stable={"schema":"ccro.sandhi.opposite-review-memory/1","review_id":review_id,"owner":origin,
+                        "fruit_id":fid,"request":request,"request_sha256":request_hash,"graph_sha256":graph_hash,
+                        "source_snapshot_sha256":snapshot,"ccro_commit":CCRO_SOURCE_COMMIT,"review":result}
+                if existing:
+                    if len(existing)!=1:raise ValueError("REVIEW_IDENTITY_CONFLICT")
+                    v=existing[0];prior=v.state
+                    if (not self.memory.verify_integrity(v.id) or not isinstance(prior,dict)
+                            or any(prior.get(k)!=value for k,value in stable.items())
+                            or prior.get("record_sha256")!=digest({k:value for k,value in prior.items() if k!="record_sha256"})):
+                        raise ValueError("REVIEW_IDENTITY_CONFLICT")
+                else:
+                    reviews=sum(v.label.startswith(OPPOSITE_REVIEW_PREFIX) for v in versions)
+                    if reviews>=OPPOSITE_REVIEW_LIMIT or len(versions)>=384:
+                        return reject("BLOCKED","REVIEW_SCOPE_CAPACITY")
+                    state_out={**stable,"initial_event_id":event_id,"initial_event_correlation_id":corr,
+                               "trace_hash":trace_entry.hash,"trace_scope":"PROCESS_LOCAL"}
+                    state_out["record_sha256"]=digest(state_out)
+                    v=self.memory.store(state_out,label=label);reply["review_record_appended"]=True
+                reply["review_version_id"]=v.id;reply["review_record_sha256"]=v.state["record_sha256"]
+                try:
+                    persisted=self.memory.persist_if_configured()
+                    reply["durability_state"]="FILE_PERSISTED_NOT_RESTART_VERIFIED" if persisted else "PROCESS_LOCAL_NOT_DURABLE"
+                except Exception:
+                    reply.update(status="UNCONFIRMED",durability_state="PERSISTENCE_UNCONFIRMED")
+                return reply
+        except (ValueError,TypeError,KeyError,AttributeError,ImportError):
+            return reject("BLOCKED","INVALID_OR_UNAVAILABLE_REVIEW")
+
     def observe(self,origin,event_id,corr,data):
         try:
             self._input(origin,event_id,corr,data)
