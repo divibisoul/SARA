@@ -79,6 +79,13 @@ class SandhiObservationLedger:
             if not self.memory.verify_integrity(v.id) or not isinstance(s,dict) or s.get("schema")!="ccro.sandhi.memory/1" or v.label!=PREFIX+s.get("fruit_id","") or s["fruit_id"] in records:raise ValueError("INVALID_GENEALOGY")
             added=s.get("facts")
             if not isinstance(added,list) or len(added)!=4 or added[-1].get("id")!=s["fruit_id"] or json.loads(base64.b64decode(added[-1]["raw_b64"]))!=s.get("receipt"):raise ValueError("INVALID_RECORD")
+            if "lineage_reservation" in s:
+                from sara.ccro.guarded_lineage import verify_reservation
+                reservation=s["lineage_reservation"];p=s["recovery_proof"];r=s["receipt"]
+                verify_reservation(self.memory,reservation,s["owner"],p["pause"],p["check"])
+                if (reservation["source_snapshot_sha256"]!=snapshot_digest(raw)
+                        or any(reservation[k]!=r[k] for k in ("cycle_id","next_cycle_id","prior_fruit_id"))):
+                    raise ValueError("LINEAGE_RESERVATION_GENEALOGY_MISMATCH")
             raw["facts"].extend(deepcopy(added))
             if snapshot_digest(raw)!=s["snapshot_sha256"]:raise ValueError("SNAPSHOT_HASH_MISMATCH")
             if "recovery_trace" in s:
@@ -110,6 +117,36 @@ class SandhiObservationLedger:
                 self.memory.store({"schema":"ccro.sandhi.cohort-memory/1","relation_id":receipt["relation_id"],"facts":[fact,result["state"]["facts"][-1]],"receipt":receipt,"snapshot_sha256":snapshot_digest(result["state"])},label=PREFIX+"cohort:"+receipt["relation_id"])
             self.memory.persist_if_configured()
             return {"appended":result["appended"],"receipt":receipt,"network":project_fruit_network(result["state"])}
+    def declare_guarded_cohort(self,origin,event_id,corr,data,body_sha256,plan_sha):
+        """Existing cohort authority, invoked after explicit owner HMAC only."""
+        from sara.ccro.guarded_lineage import COHORT_KIND
+        try:
+            if (not isinstance(data,dict) or set(data)!={"kind","fruit_a","fruit_b","cohort_id","scope_id","foundation_refs","receipt_a","receipt_b","scope"}
+                    or data["kind"]!=COHORT_KIND or len(encode(data))>4096 or not valid_text(data["scope"],512)
+                    or not isinstance(body_sha256,str) or not HEX.fullmatch(body_sha256)):
+                raise ValueError("COHORT_DECLARATION_INVALID")
+            with self.lock:
+                if self.review_trace is None or self.review_trace.verify() is not True or not self.memory.verify_history_integrity():
+                    raise ValueError("COHORT_INTEGRITY_REQUIRED")
+                raw,records=self._load()
+                a,b=(records.get(data[key]) for key in ("fruit_a","fruit_b"))
+                if a is None or b is None or a[1]["owner"]!=origin or b[1]["owner"]!=origin:raise ValueError("COHORT_FRUIT_NOT_AUTHORIZED")
+                ra=a[1].get("lineage_reservation",{});rb=b[1].get("lineage_reservation",{})
+                if {ra.get("role"),rb.get("role")}!={"B","X"} or ra.get("plan_sha256")!=plan_sha or rb.get("plan_sha256")!=plan_sha:raise ValueError("COHORT_PLAN_SCOPE")
+                proof={"scope":data["scope"],"receipt_a":data["receipt_a"],"receipt_b":data["receipt_b"],
+                       "authenticated_origin":origin,"declaration_sha256":digest(data)}
+                self.review_trace.log({"event":"ccro.sandhi.signed-cohort-declaration","owner":origin,"event_id":event_id,
+                    "correlation_id":corr,"signed_body_sha256":body_sha256,"declaration_sha256":digest(data)})
+                if self.review_trace.verify() is not True:raise ValueError("COHORT_TRACE_INVALID")
+                result=self.relate_contemporaries(data["fruit_a"],data["fruit_b"],data["cohort_id"],data["scope_id"],data["foundation_refs"],proof)
+                return {"status":"COHORT_RECORDED","appended":result["appended"],"relation_id":result["receipt"]["relation_id"],
+                        "record_sha256":result["receipt"]["record_sha256"],"snapshot_sha256":result["network"]["snapshot_sha256"],
+                        "external_execution_verified":False,"canonical_promotion":False}
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return {"status":"BLOCKED","appended":False,"external_execution_verified":False,"canonical_promotion":False}
+        except Exception:
+            return {"status":"UNCONFIRMED","external_execution_verified":False,"canonical_promotion":False}
+
     @staticmethod
     def _verify_recovery_record(s,raw):
         from sara.ccro.vagus_recovery import validate_effect
@@ -123,7 +160,7 @@ class SandhiObservationLedger:
         if result!=s["recovery_trace"] or not result["local_record_complete"]:raise ValueError("RECOVERY_TRACE_INVALID")
         return result
 
-    def record_guarded_recovery(self,owner,pause,check,effect):
+    def record_guarded_recovery(self,owner,pause,check,effect,reservation=None):
         """Trusted native receiver only; no external observation can call this path."""
         from sara.ccro.vagus_recovery import validate_effect,body
         checks=validate_effect(pause,check,effect)
@@ -132,8 +169,14 @@ class SandhiObservationLedger:
         cycle=digest(["VAGUS-RECOVERY/1",owner,original["origin"],original["commandId"],original["causationId"],pause["request"]["sha256"]])
         with self.lock:
             raw,records=self._load()
+            prior=None;next_cycle=digest(["next",cycle])
+            if reservation is not None:
+                from sara.ccro.guarded_lineage import verify_reservation
+                verify_reservation(self.memory,reservation,owner,pause,check)
+                if reservation["source_snapshot_sha256"]!=snapshot_digest(raw):raise ValueError("LINEAGE_SNAPSHOT_CHANGED")
+                cycle=reservation["cycle_id"];next_cycle=reservation["next_cycle_id"];prior=reservation["prior_fruit_id"]
             instance=owner.lower();fid="SANDHI-FRUIT:"+digest([instance,cycle])
-            incoming=digest([pause,check,effect])
+            incoming=digest([pause,check,effect] if reservation is None else [pause,check,effect,reservation])
             if fid in records:
                 v,old=records[fid]
                 if old["observation_sha256"]!=incoming or "recovery_trace" not in old:raise ValueError("RECOVERY_IDENTITY_CONFLICT")
@@ -147,7 +190,7 @@ class SandhiObservationLedger:
                 fact=make_fact(fact_id,encode({"kind":labels[i],"proof":item}),f"{owner}:native-vagus-recovery")
                 added.append(fact);phases.append({"phase":PHASES[i],"evidence_fact_id":fact_id,"evidence_sha256":fact["sha256"],"outcome":"OBSERVED","previous_evidence_fact_id":prev});prev=fact_id
             raw["facts"].extend(added)
-            result=record_sandhi_fruit(graph,raw,instance_id=instance,cycle_id=cycle,next_cycle_id=digest(["next",cycle]),prior_fruit_id=None,
+            result=record_sandhi_fruit(graph,raw,instance_id=instance,cycle_id=cycle,next_cycle_id=next_cycle,prior_fruit_id=prior,
                 fruit_poles={"structuring":"Authenticated correction with measured guard","manifesting":"Single native Vagus admission mutation"},phases=phases)
             if not result["appended"] or result["receipt"]["fruit_id"]!=fid:raise ValueError("RECOVERY_FRUIT_NOT_APPENDED")
             events=[make_domain_event(event_type=labels[i],cycle_id=cycle,instance_id=instance,sequence=i,origin=owner,target="CCRO" if owner=="SARA" else "SARA",direction="INTERNAL",scale="MESO",evidence_fact_id=fact["id"],evidence_sha256=fact["sha256"],checks=checks if i==1 else None,fruit_id=fid if i==2 else None) for i,fact in enumerate(added)]
@@ -159,9 +202,10 @@ class SandhiObservationLedger:
                 "receipt":result["receipt"],"snapshot_sha256":snapshot_digest(result["state"]),
                 "recovery_proof":{"pause":pause,"check":check,"effect":effect},"domain_events":events,"recovery_trace":trace}
             self._verify_recovery_record(s,result["state"])
+            if reservation is not None:s["lineage_reservation"]=deepcopy(reservation)
             v=self.memory.store(s,label=PREFIX+fid)
             case_state=None
-            if self.rule_cases_enabled:
+            if self.rule_cases_enabled and (reservation is None or reservation["role"]=="B"):
                 from sara.ccro.guarded_rule_cases import CASE_PREFIX,CASE_LIMIT,derived_cases
                 # Effects are already complete; never suppress their existing fruit
                 # because optional case metadata failed or capacity is exhausted.

@@ -753,6 +753,13 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.sandhi_observer = None
         self.logical_owner_observer = None
         self.opposite_review_enabled=os.getenv("SOUL_SANDHI_OPPOSITE_REVIEW_ENABLED")=="true"
+        lineage_plan=None
+        if os.getenv("SOUL_SANDHI_GUARDED_LINEAGE_ENABLED")=="true":
+            lineage_config=os.getenv("SOUL_SANDHI_GUARDED_LINEAGE_PLAN","")
+            if not lineage_config or len(lineage_config)>4096 or os.getenv("SOUL_ORIGIN_CIRCULATION_V3_ENABLED")!="true":
+                raise ValueError("GUARDED_LINEAGE_REQUIRES_CONFIG_AND_V3")
+            lineage_plan=json.loads(lineage_config)
+            if not isinstance(lineage_plan,dict):raise ValueError("GUARDED_LINEAGE_PLAN_SHAPE")
         if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
             from sara.ccro.sandhi_observation import SandhiObservationLedger
             self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"],review_trace=sara_system.components["trace"],rule_cases_enabled=os.getenv("SOUL_SANDHI_RULE_CASES_ENABLED")=="true")
@@ -777,7 +784,9 @@ class SaraHTTPServer(ThreadingHTTPServer):
                         client=LogicalGatewayClient(owner,os.environ["SOUL_MESH_N01_URL"],os.environ[f"SOUL_LOGICAL_{owner}_GATEWAY_KEY"])
                         return LogicalSource(owner,sara_system.components["vagus_bus"],client.dispatch)
                     self.logical_owner_observer=LogicalOwnerObservations(source_factory)
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled)
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled,guarded_lineage_plan=lineage_plan)
+        if lineage_plan is not None and (self.origin_circulation is None or self.origin_circulation.recovery is None or self.origin_circulation.recovery.lineage is None):
+            raise ValueError("GUARDED_LINEAGE_REQUIRES_ACTIVE_PAIR")
         super().__init__(address, SaraHTTPHandler)
 
     def server_close(self):
