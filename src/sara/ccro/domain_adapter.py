@@ -17,10 +17,10 @@ from uuid import uuid4
 from sara.contracts.base import CyclePhase, CycleRole, ModuleStatus
 from sara.core.provenance import Provenance
 
-CCRO_SOURCE_COMMIT = "86ad3eb5e83d60f130316d9375993087851ce129"
+CCRO_SOURCE_COMMIT = "1970edd66bace521fd2124730ea642ad53af5b5b"
 # Independently pinned, tested offline wheel for this exact candidate tree.
 # PEP 610 archive origin is not a VCS commit; never label it MATCH.
-CCRO_WHEEL_SHA256 = "233a402d00d765490bbb79a6b19bb0149e6103af77be53ef868976309887ad9c"
+CCRO_WHEEL_SHA256 = "e7b879dfe0039ea1f5fa03a758440a88563a7d240be81e4d05297eac7e2cf030"
 CCRO_DISTRIBUTION = "ccro-cycle-engine"
 
 try:
