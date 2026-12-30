@@ -38,7 +38,12 @@ def test_ccro_adapter_loads_version_pinned_model_and_keeps_root_gaps_explicit():
     description = adapter.describe()
 
     assert description["available"] is True
-    assert description["commit_pin_state"] == "MATCH"
+    assert description["dependency_pin_valid"] is True
+    if description["installed_commit"] is None:
+        assert description["commit_pin_state"] == "UNVERIFIED"
+        assert description["artifact_pin_state"] == "MATCH"
+    else:
+        assert description["commit_pin_state"] == "MATCH"
     assert description["status"] == "IMPLEMENTED"
     assert report["valid"] is True
     assert report["coverage_state"] == "PARTIAL_WITH_EXPLICIT_BLOCKERS"
@@ -181,3 +186,56 @@ def test_ccro_http_capabilities_and_validation_endpoints_are_real_and_correlated
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+def test_matrix_constitution_is_validated_by_existing_sara_ccro_gate():
+    adapter, provenance, trace = _adapter()
+    report = adapter.validate(correlation_id="matrix-constitution-preflight")
+    assert report["valid"] is True
+    assert report["dependency_pin_valid"] is True
+    assert report["matrix"]["valid"] is True
+    assert report["matrix"]["position_count"] == 27
+    assert report["matrix"]["cycle_foundations"]["fplr_count"] == 33
+    assert report["matrix"]["cycle_foundations"]["relation_count"] == 183
+    assert report["matrix"]["semantic_execution"] is False
+    assert report["state_mutated"] is False
+    assert trace.verify() is True and provenance.verify_integrity() is True
+
+def test_matrix_gate_fails_closed_on_invalid_model():
+    adapter, _, _ = _adapter()
+    adapter._matrix_model = {}
+    report = adapter.validate(correlation_id="matrix-invalid")
+    assert not report["valid"]
+    assert report["matrix"]["valid"] is False
+    assert report["state_mutated"] is False
+
+def test_matrix_artifact_pin_is_not_git_commit_and_fails_closed_on_mismatch(monkeypatch):
+    from sara.ccro import domain_adapter as mod
+    monkeypatch.setattr(mod.CCRODomainAdapter, "_read_installed_origin", staticmethod(lambda:(None, "0"*64, True)))
+    adapter, _, _ = _adapter()
+    assert adapter.describe()["commit_pin_state"] == "UNVERIFIED"
+    assert adapter.describe()["artifact_pin_state"] == "MISMATCH"
+    assert adapter.validate()["valid"] is False
+    monkeypatch.setattr(mod.CCRODomainAdapter, "_read_installed_origin", staticmethod(lambda:("0"*40, mod.CCRO_WHEEL_SHA256, True)))
+    adapter, _, _ = _adapter()
+    assert adapter.describe()["commit_pin_state"] == "MISMATCH"
+    assert adapter.validate()["valid"] is False
+    monkeypatch.setattr(mod.CCRODomainAdapter, "_read_installed_origin", staticmethod(lambda:(None, mod.CCRO_WHEEL_SHA256, False)))
+    adapter, _, _ = _adapter()
+    assert adapter.describe()["package_record_valid"] is False
+    assert adapter.validate()["valid"] is False
+
+def test_nested_constitution_reaches_all_three_scales_without_mutation():
+    adapter, provenance, trace = _adapter()
+    report = adapter.validate(correlation_id="nested-constitution-check")
+    proof = report["matrix"]["nested_runtime"]
+    assert proof["valid"] is True
+    assert proof["instance_count"] == 3
+    assert proof["identity_count"] == 18
+    assert proof["pair_count"] == 9
+    assert proof["visit_count"] == 18
+    assert proof["traversal_complete"] is True
+    assert proof["raw_state_preserved"] is True
+    assert proof["runtime_network_observed"] is False
+    assert proof["semantic_execution"] is False
+    assert report["valid"] is True and not report["state_mutated"]
+    assert trace.verify() and provenance.verify_integrity()
