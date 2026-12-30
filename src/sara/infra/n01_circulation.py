@@ -99,11 +99,15 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
         self.logical_owner_observer=logical_owner_observer
+        self.recovery=None
+        if recovery_enabled and fruit_observer is not None:
+            from sara.ccro.vagus_recovery import GuardedVagusRecovery
+            self.recovery=GuardedVagusRecovery(fruit_observer)
         self.receivers={}
         for (origin,target),key in self.keys.items():
             if not (re.fullmatch(r"N0[2-7]",origin) or origin in ("SARA","CCRO","JEV")) or origin==target or target not in TARGETS.values() or len(key.encode())<32 or list(self.keys.values()).count(key)!=1:
@@ -141,7 +145,13 @@ class OriginCirculationV3:
             if set(p)!={"origin","target","commandId","causationId","command","processingRateFactor","priority"} or p["causationId"]!=corr or type(p["priority"]) not in (int,float) or not 0<=p["priority"]<=1:raise CirculationError("CIRCULATION_CONTROL_INVALID")
             mid=p["commandId"];typ=CONTROL;payload={k:p[k] for k in ("command","commandId","processingRateFactor")};priority=round(p["priority"]*100)
         name=next(n for n,t in TARGETS.items() if t==target)
-        result=self.receivers[(origin,target)].receive({"source":origin,"target":name,"type":typ,"message_id":mid,"correlation_id":corr,"priority":priority,"ttl":30000,"vagus_version":"1.0","payload":payload})
+        receiver=self.receivers[(origin,target)]
+        message={"source":origin,"target":name,"type":typ,"message_id":mid,"correlation_id":corr,"priority":priority,"ttl":30000,"vagus_version":"1.0","payload":payload}
+        recovery=None
+        if typ==CONTROL and self.recovery is not None:
+            result,recovery=self.recovery.handle(receiver,message,p,raw)
+        else:
+            result=receiver.receive(message)
         receipt=result["event_receipt" if typ==EVENT else "control_receipt"]
         receipt.update(origin=origin,bodySha256=hashlib.sha256(raw).hexdigest())
         # This is a distinct authenticated domain observation, not any generic
@@ -156,7 +166,8 @@ class OriginCirculationV3:
                 receipt["sandhi"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"local_record_complete":False}
             else:
                 receipt["sandhi"]=self.fruit_observer.observe(origin,mid,corr,payload)
-        if typ==CONTROL and self.logical_owner_observer is not None and receipt.get("state")=="APPLIED":
+        if recovery is not None:receipt["recovery"]=recovery
+        if typ==CONTROL and recovery is None and self.logical_owner_observer is not None and receipt.get("state")=="APPLIED":
             try:self.logical_owner_observer.submit(target,origin,corr,payload,receipt)
             except Exception:pass  # Native control outcome is already confirmed.
         out=base64.b64encode(json.dumps(receipt,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).decode()

@@ -16,7 +16,7 @@ from ccro_cycle.matrix_cycles import make_fact, snapshot_digest
 from ccro_cycle.nested_foundations import create_nested_graph
 from ccro_cycle.sandhi_fruit import record_sandhi_fruit
 from ccro_cycle.sandhi_relations import record_contemporary_relation, project_fruit_network
-from ccro_cycle.sandhi_network import make_domain_event
+from ccro_cycle.sandhi_network import make_domain_event,verify_domain_trace
 from sara.memory.regenerative_memory import RegenerativeMemory
 
 KIND="ccro.sandhi.observation@1.0.0"
@@ -77,6 +77,8 @@ class SandhiObservationLedger:
             if not isinstance(added,list) or len(added)!=4 or added[-1].get("id")!=s["fruit_id"] or json.loads(base64.b64decode(added[-1]["raw_b64"]))!=s.get("receipt"):raise ValueError("INVALID_RECORD")
             raw["facts"].extend(deepcopy(added))
             if snapshot_digest(raw)!=s["snapshot_sha256"]:raise ValueError("SNAPSHOT_HASH_MISMATCH")
+            if "recovery_trace" in s:
+                self._verify_recovery_record(s,raw)
             records[s["fruit_id"]]=(v,s)
         project_fruit_network(raw)
         return raw,records
@@ -104,6 +106,58 @@ class SandhiObservationLedger:
                 self.memory.store({"schema":"ccro.sandhi.cohort-memory/1","relation_id":receipt["relation_id"],"facts":[fact,result["state"]["facts"][-1]],"receipt":receipt,"snapshot_sha256":snapshot_digest(result["state"])},label=PREFIX+"cohort:"+receipt["relation_id"])
             self.memory.persist_if_configured()
             return {"appended":result["appended"],"receipt":receipt,"network":project_fruit_network(result["state"])}
+    @staticmethod
+    def _verify_recovery_record(s,raw):
+        from sara.ccro.vagus_recovery import validate_effect
+        proof=s["recovery_proof"];checks=validate_effect(proof["pause"],proof["check"],proof["effect"])
+        if len(s["facts"])!=4:raise ValueError("RECOVERY_FACT_COUNT")
+        for fact,item,label in zip(s["facts"][:3],(proof["pause"],proof["check"],proof["effect"]),("SPANDA_PULSE","DHARMA_CHECK","SANDHI_COMMIT")):
+            if json.loads(base64.b64decode(fact["raw_b64"]))!={"kind":label,"proof":item}:raise ValueError("RECOVERY_EVIDENCE_MISMATCH")
+        if s["domain_events"][1]["checks"]!=checks:raise ValueError("RECOVERY_CHECK_MISMATCH")
+        r=s["receipt"];graph=create_nested_graph(r["instance_id"],"MESO",s["owner"])
+        result=verify_domain_trace(graph,raw,s["domain_events"])
+        if result!=s["recovery_trace"] or not result["local_record_complete"]:raise ValueError("RECOVERY_TRACE_INVALID")
+        return result
+
+    def record_guarded_recovery(self,owner,pause,check,effect):
+        """Trusted native receiver only; no external observation can call this path."""
+        from sara.ccro.vagus_recovery import validate_effect,body
+        checks=validate_effect(pause,check,effect)
+        corrected=body(check["request"]);original=body(pause["request"])
+        if owner not in ("SARA","CCRO") or corrected["target"]!=owner:raise ValueError("RECOVERY_OWNER")
+        cycle=digest(["VAGUS-RECOVERY/1",owner,original["origin"],original["commandId"],original["causationId"],pause["request"]["sha256"]])
+        with self.lock:
+            raw,records=self._load()
+            instance=owner.lower();fid="SANDHI-FRUIT:"+digest([instance,cycle])
+            incoming=digest([pause,check,effect])
+            if fid in records:
+                v,old=records[fid]
+                if old["observation_sha256"]!=incoming or "recovery_trace" not in old:raise ValueError("RECOVERY_IDENTITY_CONFLICT")
+                return self._receipt(v,old,False)
+            if len(records)>=128:raise ValueError("FRUIT_SCOPE_CAPACITY")
+            graph=create_nested_graph(instance,"MESO",owner)
+            added=[];phases=[];prev=None
+            labels=("SPANDA_PULSE","DHARMA_CHECK","SANDHI_COMMIT")
+            for i,item in enumerate((pause,check,effect)):
+                fact_id=f"SANDHI-RECOVERY:{owner}:{cycle}:{i}"
+                fact=make_fact(fact_id,encode({"kind":labels[i],"proof":item}),f"{owner}:native-vagus-recovery")
+                added.append(fact);phases.append({"phase":PHASES[i],"evidence_fact_id":fact_id,"evidence_sha256":fact["sha256"],"outcome":"OBSERVED","previous_evidence_fact_id":prev});prev=fact_id
+            raw["facts"].extend(added)
+            result=record_sandhi_fruit(graph,raw,instance_id=instance,cycle_id=cycle,next_cycle_id=digest(["next",cycle]),prior_fruit_id=None,
+                fruit_poles={"structuring":"Authenticated correction with measured guard","manifesting":"Single native Vagus admission mutation"},phases=phases)
+            if not result["appended"] or result["receipt"]["fruit_id"]!=fid:raise ValueError("RECOVERY_FRUIT_NOT_APPENDED")
+            events=[make_domain_event(event_type=labels[i],cycle_id=cycle,instance_id=instance,sequence=i,origin=owner,target="CCRO" if owner=="SARA" else "SARA",direction="INTERNAL",scale="MESO",evidence_fact_id=fact["id"],evidence_sha256=fact["sha256"],checks=checks if i==1 else None,fruit_id=fid if i==2 else None) for i,fact in enumerate(added)]
+            trace=verify_domain_trace(graph,result["state"],events)
+            if not trace["local_record_complete"]:raise ValueError("RECOVERY_NOT_COMPLETE")
+            added.append(result["state"]["facts"][-1])
+            s={"schema":"ccro.sandhi.memory/1","owner":owner,"fruit_id":fid,"observation_sha256":incoming,
+                "event_id":corrected["commandId"],"event_correlation_id":corrected["causationId"],"facts":added,
+                "receipt":result["receipt"],"snapshot_sha256":snapshot_digest(result["state"]),
+                "recovery_proof":{"pause":pause,"check":check,"effect":effect},"domain_events":events,"recovery_trace":trace}
+            self._verify_recovery_record(s,result["state"])
+            v=self.memory.store(s,label=PREFIX+fid)
+            return self._receipt(v,s,True)
+
     def _receipt(self,v,s,appended):
         r=s["receipt"]
         result={"status":"SANDHI_COMMIT","domain_events":["DHARMA_CHECK","SANDHI_COMMIT"],"appended":appended,"local_record_complete":True,"owner_attested":True,
@@ -113,12 +167,16 @@ class SandhiObservationLedger:
         # claimed without an observed pause and bounded triune checks.
         result["recovery_trace_verified"]=False
         result["domain_events_scope"]="SEMANTIC_LABELS_NOT_PROVEN_RECOVERY_TRACE"
+        if "recovery_trace" in s:
+            result.update(recovery_trace_verified=True,domain_events=[e["event_type"] for e in s["domain_events"]],
+                domain_events_scope="LOCAL_TYPED_RECOVERY_BUNDLE_NOT_SEPARATE_TRANSPORT",domain_trace_sha256=s["recovery_trace"]["domain_trace_sha256"])
         result["domain_event"]=make_domain_event(event_type="SANDHI_COMMIT",cycle_id=r["cycle_id"],instance_id=r["instance_id"],sequence=2,origin=s["owner"],target="CCRO" if s["owner"]!="CCRO" else "SARA",direction="INTERNAL",scale="MESO",evidence_fact_id=s["facts"][2]["id"],evidence_sha256=s["facts"][2]["sha256"],fruit_id=s["fruit_id"])
         try:
             persisted=self.memory.persist_if_configured()
             result["durability_state"]="FILE_PERSISTED_NOT_RESTART_VERIFIED" if persisted else "PROCESS_LOCAL_NOT_DURABLE"
         except Exception:
-            result.update(status="UNCONFIRMED",domain_events=["DHARMA_CHECK","SPANDA_PULSE"],durability_state="PERSISTENCE_UNCONFIRMED",local_record_complete=True)
+            result.update(status="UNCONFIRMED",durability_state="PERSISTENCE_UNCONFIRMED",local_record_complete=True)
+            if "recovery_trace" not in s:result["domain_events"]=["DHARMA_CHECK","SPANDA_PULSE"]
         return result
     def observe(self,origin,event_id,corr,data):
         try:
