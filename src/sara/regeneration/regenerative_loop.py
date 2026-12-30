@@ -583,6 +583,9 @@ class RegenerativeLoop:
                 None if file_persistence_complete else f"PERSISTENCE_{persistence_status}"
             ),
         }
+        witness = self._memory.mem0_history_status()
+        if witness["status"] != "OPTION_DISABLED":
+            cycle["phases"]["persistence"]["mem0_history_projection"] = witness
         self._record(ctx, CyclePhase.PERSISTENCE, "RegenerativeMemory",
                      file_persistence_complete,
                      temporal_id=rid,

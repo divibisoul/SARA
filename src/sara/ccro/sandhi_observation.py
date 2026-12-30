@@ -177,6 +177,9 @@ class SandhiObservationLedger:
         except Exception:
             result.update(status="UNCONFIRMED",durability_state="PERSISTENCE_UNCONFIRMED",local_record_complete=True)
             if "recovery_trace" not in s:result["domain_events"]=["DHARMA_CHECK","SPANDA_PULSE"]
+        witness=self.memory.mem0_history_status()
+        if witness["status"]!="OPTION_DISABLED":
+            result["mem0_history_projection"]=witness
         return result
     def observe(self,origin,event_id,corr,data):
         try:
