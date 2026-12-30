@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import hmac
+import hashlib
 import uuid
 import time
 import threading
@@ -21,6 +22,7 @@ from sara.contracts.federation import FederationIdentity, CapabilityDescriptor
 from sara.meta.soul_federation import federation_manifest, SARA_OPERATIONS
 from sara.meta.n02_external_capability import N02ExternalCapabilityAdapter
 from sara.meta.sara_outbound_mesh import SaraOutboundMesh, MeshTaskError
+from sara.infra.n01_circulation import N01CirculationReceiver, CirculationError, EVENT as N01_EVENT, CONTROL as N01_CONTROL
 from sara.rgo.contracts import RGOValidationError
 from sara.memory.continuity_ledger import ContinuityLedgerError
 
@@ -57,6 +59,10 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
         correlation = self.headers.get("X-Correlation-ID", "").strip()
         if correlation:
             self.send_header("X-Correlation-ID", correlation)
+        receipt_key = getattr(self,"_n01_receipt_key",None)
+        if receipt_key:
+            prefix = ("receipt:"+hashlib.sha256(self._raw_request_body).hexdigest()+":").encode()
+            self.send_header("X-N01-Circulation-Receipt-Hmac",hmac.new(receipt_key.encode(),prefix+raw,hashlib.sha256).hexdigest())
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -91,7 +97,9 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > (1 << 20):
                 raise ValueError("request body exceeds 1 MiB")
-            data = json.loads(self.rfile.read(length) or b"{}")
+            self._n01_receipt_key = None
+            self._raw_request_body = self.rfile.read(length) or b"{}"
+            data = json.loads(self._raw_request_body)
             if not isinstance(data, dict):
                 raise ValueError("JSON deve ser objeto")
             return data
@@ -490,6 +498,24 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                 self._json(status_code, {"operation": "mesh.probe", "probe": probe.as_dict()})
                 return
 
+            if path == "/v1/vagus" and body.get("type") in (N01_EVENT,N01_CONTROL):
+                server = cast(SaraHTTPServer,self.server)
+                receiver = server.n01_circulation
+                if receiver is None:
+                    raise SaraAPIError(503,"N01_CIRCULATION_DISABLED","Recepção federada desabilitada.")
+                expected = hmac.new(server.n01_circulation_key.encode(),self._raw_request_body,hashlib.sha256).hexdigest()
+                if not hmac.compare_digest(expected,self.headers.get("X-N01-Circulation-Hmac","")):
+                    raise SaraAPIError(403,"N01_CIRCULATION_AUTH_REQUIRED","Autorização N01 inválida.")
+                self._n01_receipt_key = server.n01_circulation_key
+                if body.get("correlation_id")!=self.headers.get("X-Correlation-ID",""):
+                    raise SaraAPIError(422,"N01_CIRCULATION_CORRELATION_MISMATCH","Correlação inválida.")
+                try:
+                    result=receiver.receive(body)
+                except CirculationError as exc:
+                    raise SaraAPIError(exc.status,exc.code,"Recepção/controle delimitado recusado.") from exc
+                self._json(200,result)
+                return
+
             if path == "/v1/vagus":
                 bus = system.components.get("vagus_bus")
                 if bus is None:
@@ -683,6 +709,13 @@ class SaraHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], sara_system: SaraSystem):
         self.sara_system = sara_system
+        self.n01_circulation = None
+        self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
+        if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
+            key=self.n01_circulation_key
+            if address[0]!="127.0.0.1" or len(key.encode())<32 or key in [os.getenv(k,"") for k in ("SARA_API_TOKEN","SOUL_MESH_SECRET","SOUL_MESH_HMAC_SECRET","SOUL_MESH_TOKEN","SOUL_SARA_OUTBOUND_KEY")]:
+                raise ValueError("N01_CIRCULATION_REQUIRES_DISTINCT_KEY_LOOPBACK")
+            self.n01_circulation=N01CirculationReceiver(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"])
         super().__init__(address, SaraHTTPHandler)
 
 
