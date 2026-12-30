@@ -753,6 +753,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.sandhi_observer = None
         self.logical_owner_observer = None
         self.opposite_review_enabled=os.getenv("SOUL_SANDHI_OPPOSITE_REVIEW_ENABLED")=="true"
+        mirror_enabled=os.getenv("SOUL_SANDHI_MIRROR_REVIEW_ENABLED")=="true"
         lineage_plan=None
         if os.getenv("SOUL_SANDHI_GUARDED_LINEAGE_ENABLED")=="true":
             lineage_config=os.getenv("SOUL_SANDHI_GUARDED_LINEAGE_PLAN","")
@@ -784,7 +785,8 @@ class SaraHTTPServer(ThreadingHTTPServer):
                         client=LogicalGatewayClient(owner,os.environ["SOUL_MESH_N01_URL"],os.environ[f"SOUL_LOGICAL_{owner}_GATEWAY_KEY"])
                         return LogicalSource(owner,sara_system.components["vagus_bus"],client.dispatch)
                     self.logical_owner_observer=LogicalOwnerObservations(source_factory)
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled,guarded_lineage_plan=lineage_plan)
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled,guarded_lineage_plan=lineage_plan,mirror_review_enabled=mirror_enabled)
+        if mirror_enabled and self.origin_circulation is None:raise ValueError("MIRROR_REQUIRES_V3")
         if lineage_plan is not None and (self.origin_circulation is None or self.origin_circulation.recovery is None or self.origin_circulation.recovery.lineage is None):
             raise ValueError("GUARDED_LINEAGE_REQUIRES_ACTIVE_PAIR")
         super().__init__(address, SaraHTTPHandler)

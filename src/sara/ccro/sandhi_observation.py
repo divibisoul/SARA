@@ -277,7 +277,7 @@ class SandhiObservationLedger:
                 if isinstance(item,dict) and isinstance(item.get("case_fact_id"),str):refs.append(item["case_fact_id"])
         return refs
 
-    def review_opposite(self,origin,event_id,corr,data):
+    def review_opposite(self,origin,event_id,corr,data,*,mirror=False):
         """Trusted ingress after owner authentication; review, never redo the effect.
 
         The canonical raw state is reloaded from this ledger, not the caller.
@@ -288,9 +288,13 @@ class SandhiObservationLedger:
         try:
             from ccro_cycle.opposite_gate import assess_opposite_gate,SCHEMA
             from sara.ccro.domain_adapter import CCRO_SOURCE_COMMIT
+            expected_kind=OPPOSITE_REVIEW_KIND
+            if mirror:
+                from sara.ccro.mirror_review_runtime import MIRROR_KIND
+                expected_kind=MIRROR_KIND
             if (origin not in ORIGINS or not isinstance(event_id,str) or not REF.fullmatch(event_id)
                     or not isinstance(corr,str) or not REF.fullmatch(corr) or not isinstance(data,dict)
-                    or set(data)!={"kind","request"} or data["kind"]!=OPPOSITE_REVIEW_KIND or len(encode(data))>4096
+                    or set(data)!={"kind","request"} or data["kind"]!=expected_kind or len(encode(data))>4096
                     or not isinstance(data["request"],dict)):
                 return reject("BLOCKED","INVALID_REVIEW_REQUEST")
             request=deepcopy(data["request"])
@@ -322,6 +326,23 @@ class SandhiObservationLedger:
                 if any(ref not in allowed for ref in self._opposite_fact_refs(request)):
                     return reject("BLOCKED","REVIEW_FACT_SCOPE_NOT_AUTHORIZED")
                 graph=create_nested_graph(r["instance_id"],"MESO" if "recovery_trace" in state else "component",origin)
+                if mirror:
+                    from sara.ccro.mirror_review_runtime import evaluate
+                    if "recovery_proof" not in state or not case_ids or state.get("lineage_reservation",{}).get("role")!="B":
+                        return reject("LACUNA","MIRROR_NATIVE_CASE_EVIDENCE_REQUIRED")
+                    result,mirror_hash,mirror_ids=evaluate(graph,review_raw,request,state,case_ids)
+                    if snapshot_digest(raw)!=snapshot or snapshot_digest(review_raw)!=projection_hash:
+                        return reject("BLOCKED","MIRROR_REVIEW_MUTATED_STATE")
+                    review_id="MIRROR-REVIEW:"+digest([origin,fid,digest(request),snapshot,mirror_hash,CCRO_SOURCE_COMMIT])
+                    entry=self.review_trace.log({"event":"ccro.mirror.review","correlation_id":corr,"event_id":event_id,
+                        "owner":origin,"fruit_id":fid,"review_id":review_id,"status":result["status"],
+                        "review_sha256":result["mirror_review_sha256"],"source_snapshot_sha256":snapshot,"ccro_commit":CCRO_SOURCE_COMMIT})
+                    if self.review_trace.verify() is not True:return reject("BLOCKED","REVIEW_RUNTIME_INTEGRITY_REQUIRED")
+                    return {"status":result["status"],"review":result,"review_id":review_id,"review_record_appended":False,
+                        "state_mutated":False,"inherited":False,"canonical_promotion":False,"external_execution_verified":False,
+                        "native_effect_replayed":False,"canonical_source_snapshot_sha256":snapshot,"review_projection_sha256":mirror_hash,
+                        "review_only_case_fact_count":len(case_ids),"review_only_mirror_fact_count":len(mirror_ids),"trace_hash":entry.hash,
+                        "trace_scope":"PROCESS_LOCAL","durability_state":"TRACE_ONLY_NOT_DURABLE"}
                 result=assess_opposite_gate(graph,review_raw,request)
                 if (snapshot_digest(raw)!=snapshot or snapshot_digest(review_raw)!=projection_hash or not isinstance(result,dict)
                         or result.get("source_snapshot_sha256")!=projection_hash or result.get("state_mutated") is not False

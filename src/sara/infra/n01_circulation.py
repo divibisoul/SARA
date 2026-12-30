@@ -109,12 +109,15 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
         self.logical_owner_observer=logical_owner_observer
         self.opposite_review_enabled=opposite_review_enabled
+        self.mirror_review_enabled=mirror_review_enabled
+        if mirror_review_enabled and (not opposite_review_enabled or fruit_observer is None or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):
+            raise ValueError("MIRROR_REQUIRES_OPPOSITE_AND_CASES")
         self.recovery=None
         if guarded_lineage_plan is not None and (not recovery_enabled or not opposite_review_enabled or fruit_observer is None
                 or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):
@@ -201,6 +204,15 @@ class OriginCirculationV3:
                     "state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
             else:
                 receipt["opposite_review"]=self.fruit_observer.review_opposite(origin,mid,corr,payload)
+        if typ==EVENT and payload.get("kind")=="ccro.sandhi.mirror-review.request@1.0.0":
+            allowed=target=="CCRO" and receipt.get("ccro_validation") is True
+            if allowed and self.mirror_review_enabled and self.fruit_observer is not None:
+                gate=self.ccro_domain.admission_validate(correlation_id=corr)
+                allowed=gate.get("valid") is True and gate.get("state_mutated") is False and gate.get("trace_integrity") is True and gate.get("provenance_integrity") is True
+            if not allowed or not self.mirror_review_enabled or self.fruit_observer is None:
+                receipt["mirror_review"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","review_record_appended":False,"state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
+            else:
+                receipt["mirror_review"]=self.fruit_observer.review_opposite(origin,mid,corr,payload,mirror=True)
         if typ==EVENT and payload.get("kind")=="ccro.sandhi.cohort-declaration@1.0.0":
             allowed=target=="CCRO" and receipt.get("ccro_validation") is True
             if origin=="CCRO" and target=="SARA" and self.logical_owner_observer is not None:
