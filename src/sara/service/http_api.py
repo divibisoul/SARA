@@ -755,7 +755,7 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.opposite_review_enabled=os.getenv("SOUL_SANDHI_OPPOSITE_REVIEW_ENABLED")=="true"
         if os.getenv("SOUL_SANDHI_OBSERVATION_ENABLED")=="true":
             from sara.ccro.sandhi_observation import SandhiObservationLedger
-            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"],review_trace=sara_system.components["trace"])
+            self.sandhi_observer=SandhiObservationLedger(sara_system.components["memory"],review_trace=sara_system.components["trace"],rule_cases_enabled=os.getenv("SOUL_SANDHI_RULE_CASES_ENABLED")=="true")
         self.n01_circulation_key = os.getenv("SOUL_N01_CIRCULATION_KEY","")
         if os.getenv("SOUL_N01_CIRCULATION_ENABLED")=="true":
             key=self.n01_circulation_key
