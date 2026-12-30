@@ -6,6 +6,7 @@ from sara.core.provenance import Provenance, ProvenanceTracker
 from sara.infra.vagus_bus import VagusNerveBus
 from sara.rgo.contracts import RGOValidationError
 from sara.rgo.engine import RGOEngine
+from sara.bootstrap import build_default_system
 
 
 def valid_finding(required_property: str = "validate before use") -> dict:
@@ -44,6 +45,41 @@ def test_rgo_uses_existing_provenance_and_vagus_bus():
     assert seen
     assert tracker.verify_integrity()
     assert engine.state().integrity
+
+
+def test_canonical_sara_rgo_intake_is_gated_and_hash_bound_to_ccro():
+    system = build_default_system(fail_closed=True)
+    engine = system.components["rgo"]
+
+    assert engine.describe()["ccro_domain_gate"] is True
+    result = engine.ingest(valid_finding())
+
+    assert result["status"] == "ACCEPTED"
+    assert result["ccro_gate"]["status"] == "PASS"
+    assert result["ccro_gate"]["coverage_state"] == "PARTIAL_WITH_EXPLICIT_BLOCKERS"
+    assert result["ccro_gate"]["blocked_root_slots"] == 13
+    assert result["ccro_gate"]["model_hash_sha256"]
+    assert engine.state().integrity is True
+    assert system.components["trace"].verify() is True
+
+
+def test_rgo_intake_fails_closed_when_ccro_contract_is_not_valid():
+    class BlockedCCROGate:
+        def validate(self, *, correlation_id=None):
+            return {"valid": False, "status": "BLOCKED", "findings": [{"code": "TEST_BLOCK"}]}
+
+        def describe(self):
+            return {"status": "IN_PROGRESS"}
+
+    engine = RGOEngine(
+        provenance=ProvenanceTracker(),
+        ccro_domain=BlockedCCROGate(),
+    )
+    with pytest.raises(RGOValidationError, match="CCRO_DOMAIN_CONTRACT_BLOCKED"):
+        engine.ingest(valid_finding())
+    assert engine.state().accepted == 0
+    assert engine.state().rejected == 1
+    assert engine.state().integrity is True
 
 
 def test_rgo_does_not_invent_dual():

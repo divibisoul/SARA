@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import logging
 
 from sara.contracts import ModuleRegistry, ModuleStatus
+from sara.ccro import CCRODomainAdapter
 from sara.contracts.activation import CANONICAL_ACTIVATION_PLAN
 from sara.contracts.invariants import InvariantValidator
 from sara.core.ara import ARA
@@ -118,6 +119,8 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
             "external_publication_status": "NOT_PERFORMED",
         },
     }
+    ccro_domain = CCRODomainAdapter(provenance=prov, decision_trace=trace)
+    report["ccro_domain"] = ccro_domain.describe()
 
     ara = ARA(dna, temporal, prov)
     ara_extended = ARA_Extended(dna, temporal, prov)
@@ -183,7 +186,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
     aeternum_chimera = AeternumChimeraBridge(governed, eru, quantum_crawler, vagus_bus=vagus_bus)
     omega = SoulETROmegaSystem(safe_sandbox=safe_sandbox)
     mmd = omega.micro_macro
-    rgo = RGOEngine(provenance=prov, vagus_bus=vagus_bus)
+    rgo = RGOEngine(provenance=prov, vagus_bus=vagus_bus, ccro_domain=ccro_domain)
 
     def _horta_stage_sink(stage):
         return vagus_bus.publish_sync(
@@ -212,6 +215,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
         trinity=trinity_eru,
         working_memory=working_memory,
         vagus_bus=vagus_bus,
+        ccro_domain=ccro_domain,
     )
     sistema = SistemaVivo(
         loop, storm, trace, registry=registry, provenance=prov,
@@ -229,6 +233,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
     )
     candidates = [
         prov, dna, temporal, memory, continuity, working_memory, lexical_retrieval, rollback, trace,
+        ccro_domain,
         ara, ara_extended, identity, ubuntu, buen, etr, etr_extended,
         safe_sandbox, itr, itr_extended, filters,
         legal_compliance, legal_ai, committee, radar, governed,
@@ -316,6 +321,7 @@ def build_default_system(*, fail_closed: bool = True) -> SaraSystem:
             "rgo": rgo,
             "trinity_rgo": trinity_rgo,
             "vagus_bus": vagus_bus,
+            "ccro_domain": ccro_domain,
             "vagus_bindings": vagus_bus.module_bindings(),
             "vagus_forensic_audit": report.get("vagus_forensic_audit", {}),
             "octacore_g0": octacore_g0,
