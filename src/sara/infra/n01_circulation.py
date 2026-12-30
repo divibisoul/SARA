@@ -99,9 +99,11 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
+        self.ccro_domain=ccro_domain
+        self.logical_owner_observer=logical_owner_observer
         self.receivers={}
         for (origin,target),key in self.keys.items():
             if not (re.fullmatch(r"N0[2-7]",origin) or origin in ("SARA","CCRO","JEV")) or origin==target or target not in TARGETS.values() or len(key.encode())<32 or list(self.keys.values()).count(key)!=1:
@@ -146,9 +148,16 @@ class OriginCirculationV3:
         # event consumption. Do not replay the source operation when the
         # optional fruit record cannot be confirmed.
         if typ==EVENT and payload.get("kind")=="ccro.sandhi.observation@1.0.0":
-            if target!="CCRO" or self.fruit_observer is None:
+            allowed=target=="CCRO"
+            if origin=="CCRO" and target=="SARA" and self.logical_owner_observer is not None:
+                gate=self.ccro_domain.validate(correlation_id=corr)
+                allowed=gate.get("valid") is True and gate.get("state_mutated") is False
+            if not allowed or self.fruit_observer is None:
                 receipt["sandhi"]={"status":"NOT_ENABLED_OR_WRONG_OWNER","appended":False,"local_record_complete":False}
             else:
                 receipt["sandhi"]=self.fruit_observer.observe(origin,mid,corr,payload)
+        if typ==CONTROL and self.logical_owner_observer is not None and receipt.get("state")=="APPLIED":
+            try:self.logical_owner_observer.submit(target,origin,corr,payload,receipt)
+            except Exception:pass  # Native control outcome is already confirmed.
         out=base64.b64encode(json.dumps(receipt,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).decode()
         return {"receipt_b64":out,"consumerProof":proof("/receipt",out)}
