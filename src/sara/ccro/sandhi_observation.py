@@ -520,6 +520,8 @@ class SandhiObservationLedger:
             self._input(origin,event_id,corr,data)
             with self.lock:
                 raw,records=self._load()
+                from sara.ccro.training_permit import verify_manifested_action
+                verify_manifested_action(self.memory,origin,data,records)
                 instance=origin.lower()
                 fid="SANDHI-FRUIT:"+digest([instance,data["cycle_id"]])
                 incoming=digest({"origin":origin,"data":data})
