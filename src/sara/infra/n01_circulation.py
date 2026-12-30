@@ -109,7 +109,7 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False,learning_case_enabled=False):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False,learning_case_enabled=False,training_permit_policy=None):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
@@ -117,6 +117,11 @@ class OriginCirculationV3:
         self.opposite_review_enabled=opposite_review_enabled
         self.mirror_review_enabled=mirror_review_enabled
         self.learning_case_enabled=learning_case_enabled
+        self.training_permit_review=None
+        if training_permit_policy is not None:
+            if fruit_observer is None or not callable(getattr(ccro_domain,"admission_validate",None)):raise ValueError("TRAINING_REQUIRES_EXISTING_LEDGER")
+            from sara.ccro.training_permit import TrainingPermitReview
+            self.training_permit_review=TrainingPermitReview(fruit_observer,ccro_domain,training_permit_policy)
         if learning_case_enabled and (fruit_observer is None or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):raise ValueError("N07_CASE_REQUIRES_ADMISSION")
         if mirror_review_enabled and (not opposite_review_enabled or fruit_observer is None or not fruit_observer.rule_cases_enabled or not callable(getattr(ccro_domain,"admission_validate",None))):
             raise ValueError("MIRROR_REQUIRES_OPPOSITE_AND_CASES")
@@ -206,6 +211,11 @@ class OriginCirculationV3:
                     "state_mutated":False,"inherited":False,"canonical_promotion":False,"native_effect_replayed":False}
             else:
                 receipt["opposite_review"]=self.fruit_observer.review_opposite(origin,mid,corr,payload)
+        if typ==EVENT and payload.get("kind")=="ccro.training.permit.request@1.0.0":
+            from sara.ccro.training_permit import denied
+            if target=="CCRO" and receipt.get("ccro_validation") is True and self.training_permit_review is not None:
+                receipt["training_permit"]=self.training_permit_review.review(origin,mid,corr,payload)
+            else:receipt["training_permit"]=denied("TRAINING_POLICY_DISABLED_OR_WRONG_DESTINATION")
         if typ==EVENT and payload.get("kind")=="ccro.sandhi.learning-case@1.0.0":
             allowed=target=="CCRO" and origin=="N07" and receipt.get("ccro_validation") is True and self.learning_case_enabled
             if allowed:
