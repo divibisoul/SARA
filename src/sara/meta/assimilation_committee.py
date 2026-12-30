@@ -4,6 +4,7 @@ Status: IMPLEMENTED
 from __future__ import annotations
 from typing import Callable
 from sara.contracts.base import ModuleStatus, CycleRole, CyclePhase
+from sara.meta.ouro_reflection import OuroGovernanceReflection
 
 
 class AssimilationReviewCommittee:
@@ -19,6 +20,7 @@ class AssimilationReviewCommittee:
             raise ValueError("quorum must be between 0 and 1")
         self._members: dict[str, Callable[[dict], bool]] = {}
         self._quorum = quorum
+        self._ouro = OuroGovernanceReflection()
 
     def describe(self) -> dict:
         return {
@@ -32,6 +34,7 @@ class AssimilationReviewCommittee:
 
     def register_member(self, name: str, evaluator: Callable[[dict], bool]) -> None:
         self._members[name] = evaluator
+        self._ouro.advance_configuration()
 
     def approve(self, proposal: dict) -> dict:
         if not isinstance(proposal, dict):
@@ -54,6 +57,10 @@ class AssimilationReviewCommittee:
             "quorum": self._quorum,
             "failures": failures,
         }
+
+    def reflect_governance_outcome(self, proposal, accepted, reasons, correlation_id):
+        if not self._ouro.enabled:return None
+        return self._ouro.observe(proposal,accepted,reasons,correlation_id)
 
     def emit_trace(self, ctx) -> None:
         if hasattr(ctx, "record"):
