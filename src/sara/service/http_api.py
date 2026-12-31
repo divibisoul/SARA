@@ -52,7 +52,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _json(self, status: int, payload: dict) -> None:
+    def _json(self, status: int, payload: dict, *, v3_attestation=None) -> None:
         raw = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -63,6 +63,14 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
         if receipt_key:
             prefix = ("receipt:"+hashlib.sha256(self._raw_request_body).hexdigest()+":").encode()
             self.send_header("X-N01-Circulation-Receipt-Hmac",hmac.new(receipt_key.encode(),prefix+raw,hashlib.sha256).hexdigest())
+        if v3_attestation is not None and status==200:
+            try:
+                from sara.infra.horta_sandhi_attestation import make_headers
+                key,body=v3_attestation
+                for name,value in make_headers(key,body,self._raw_request_body,raw,payload).items():
+                    self.send_header(name,value)
+            except Exception:
+                pass  # The already committed owner result is never replayed or invalidated.
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -507,7 +515,7 @@ class SaraHTTPHandler(BaseHTTPRequestHandler):
                     result=server.origin_circulation.receive(body,self.headers.get("X-Correlation-ID",""))
                 except CirculationError as exc:
                     raise SaraAPIError(exc.status,exc.code,"Circulação delimitada recusada.") from exc
-                self._json(200,result)
+                self._json(200,result,v3_attestation=(server.horta_attestation_key,body) if server.horta_attestation_key else None)
                 return
 
             if path == "/v1/vagus" and body.get("type") in (N01_EVENT,N01_CONTROL):
@@ -795,6 +803,8 @@ class SaraHTTPServer(ThreadingHTTPServer):
         if mirror_enabled and self.origin_circulation is None:raise ValueError("MIRROR_REQUIRES_V3")
         if lineage_plan is not None and (self.origin_circulation is None or self.origin_circulation.recovery is None or self.origin_circulation.recovery.lineage is None):
             raise ValueError("GUARDED_LINEAGE_REQUIRES_ACTIVE_PAIR")
+        from sara.infra.horta_sandhi_attestation import configured_key
+        self.horta_attestation_key=configured_key(address[0],self.origin_circulation,self.sandhi_observer)
         super().__init__(address, SaraHTTPHandler)
 
     def server_close(self):
