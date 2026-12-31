@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - integration/ccro-domain-capability-20261227
+      - 'feat/ccro-fplr-inheritance-sidecar-20261230'
   pull_request:
     branches: [ main ]
 
@@ -12,6 +13,7 @@ permissions:
 
 jobs:
   ccro-sara-integration:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/feat/ccro-fplr-inheritance-sidecar-20261230'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,13 +29,93 @@ jobs:
           python -m pip check
           python - <<'PY'
           from importlib import metadata
-          import json
+          import json, re, tomllib
+          from sara.ccro.domain_adapter import CCRO_SOURCE_COMMIT, CCRODomainAdapter
+          with open("pyproject.toml", "rb") as source:
+              deps = tomllib.load(source)["project"]["dependencies"]
+          ccro_deps = [dep for dep in deps if re.match(r"^ccro[-_]cycle[-_]engine(?:\s|@|$)", dep, re.I)]
+          assert len(ccro_deps) == 1, "One canonical dependency requirement required"
+          pins = [re.fullmatch(r"ccro-cycle-engine @ git\+https://github\.com/divibisoul/campo-da-compreensao-regra-de-ouro\.git@([0-9a-f]{40}) ; python_version >= '3\.11'", dep) for dep in ccro_deps]
+          pins = [match.group(1) for match in pins if match]
+          assert pins == [CCRO_SOURCE_COMMIT], "Manifest/runtime pin mismatch"
+          expected = pins[0]
           dist = metadata.distribution("ccro-cycle-engine")
           direct = json.loads(dist.read_text("direct_url.json"))
-          expected = "9f28288c71d69919d7edd0ccb79f1dff914ec69f"
-          actual = direct.get("vcs_info", {}).get("commit_id")
-          assert actual == expected, {"expected": expected, "actual": actual}
-          print({"distribution": dist.version, "commit_pin": actual})
+          assert direct.get("url") == "https://github.com/divibisoul/campo-da-compreensao-regra-de-ouro.git", "Unexpected VCS origin"
+          vcs = direct.get("vcs_info", {})
+          assert vcs.get("vcs") == "git" and vcs.get("requested_revision") == expected and vcs.get("commit_id") == expected and "archive_info" not in direct, "Exact requested and installed VCS pin required"
+          assert CCRODomainAdapter._read_installed_origin() == (expected, None, True), "Imported distribution or RECORD mismatch"
+          print({"distribution": dist.version, "commit_pin": expected, "package_record_valid": True})
           PY
       - name: Run SARA suite
         run: python -m pytest -q
+
+  ccro-sara-pin68-local-boundaries:
+    name: SARA CCRO pin68 local ledger and authorization boundaries
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/ccro-fplr-inheritance-sidecar-20261230'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONHASHSEED: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+      IDENTITY_REVIEW_BUNDLE: ''
+      LOGICAL_IDENTITY_REVIEW_BUNDLE: ''
+      SARA_MIRROR_ARCHIVED_B: ''
+      SARA_TEST_DATA_ENG_WHEEL: ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install SARA and pinned public CCRO dependency
+        run: python -m pip install -e ".[dev]"
+      - name: Verify dependency and environment
+        run: |
+          python -m pip check
+          python - <<'PY'
+          from importlib import metadata
+          import json, re, tomllib
+          from sara.ccro.domain_adapter import CCRO_SOURCE_COMMIT, CCRODomainAdapter
+          with open("pyproject.toml", "rb") as source:
+              deps = tomllib.load(source)["project"]["dependencies"]
+          ccro_deps = [dep for dep in deps if re.match(r"^ccro[-_]cycle[-_]engine(?:\s|@|$)", dep, re.I)]
+          assert len(ccro_deps) == 1, "One canonical dependency requirement required"
+          pins = [re.fullmatch(r"ccro-cycle-engine @ git\+https://github\.com/divibisoul/campo-da-compreensao-regra-de-ouro\.git@([0-9a-f]{40}) ; python_version >= '3\.11'", dep) for dep in ccro_deps]
+          pins = [match.group(1) for match in pins if match]
+          assert pins == [CCRO_SOURCE_COMMIT], "Manifest/runtime pin mismatch"
+          expected = pins[0]
+          assert expected == "cb07e57e14d0b6d9bfda76025a8c4284bfb3fe57", "This focal job requires the reviewed CCRO #68 commit"
+          dist = metadata.distribution("ccro-cycle-engine")
+          direct = json.loads(dist.read_text("direct_url.json"))
+          assert direct.get("url") == "https://github.com/divibisoul/campo-da-compreensao-regra-de-ouro.git", "Unexpected VCS origin"
+          vcs = direct.get("vcs_info", {})
+          assert vcs.get("vcs") == "git" and vcs.get("requested_revision") == expected and vcs.get("commit_id") == expected and "archive_info" not in direct, "Exact requested and installed VCS pin required"
+          assert CCRODomainAdapter._read_installed_origin() == (expected, None, True), "Imported distribution or RECORD mismatch"
+          print({"distribution": dist.version, "commit_pin": expected, "package_record_valid": True})
+          PY
+      - name: Run local ledger, authorization and attestation tests (archival evidence skips explicit)
+        run: >-
+          python -m pytest -q -rs
+          tests/test_ccro_domain_adapter.py
+          tests/test_ccro_admission_cache.py
+          tests/test_sandhi_observation_ledger.py
+          tests/test_sandhi_identity_registration.py
+          tests/test_horta_v3_attestation.py
+          tests/test_training_permit.py
+          tests/test_sandhi_logical_owner.py
+          tests/test_mem0_sandhi_witness.py
+          tests/test_sandhi_identity_review.py
+          tests/test_sandhi_identity_review_logical.py
+          tests/test_fplr_inheritance_review.py
+          tests/test_mirror_review_runtime.py
+          tests/test_regenerative_review_runtime.py
+          tests/test_matrix_pair_archive.py
+
+      - name: State bounded scope
+        run: |
+          echo 'Historical archive bundles are not supplied to public CI; matching tests are explicitly skipped, not recreated.'
+          echo 'No production, model training, paid provider, external Mesh peer or HERDADA claimed.'

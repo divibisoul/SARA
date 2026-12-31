@@ -109,7 +109,7 @@ class N01CirculationReceiver:
 
 class OriginCirculationV3:
     """End-to-end origin proof, one receiver and admission window per configured pair."""
-    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False,learning_case_enabled=False,training_permit_policy=None):
+    def __init__(self,bus,trace,ccro_domain,keys,fruit_observer=None,logical_owner_observer=None,recovery_enabled=False,opposite_review_enabled=False,guarded_lineage_plan=None,mirror_review_enabled=False,learning_case_enabled=False,training_permit_policy=None,regenerative_review_policy=None):
         self.keys=dict(keys)
         self.fruit_observer=fruit_observer
         self.ccro_domain=ccro_domain
@@ -117,6 +117,11 @@ class OriginCirculationV3:
         self.opposite_review_enabled=opposite_review_enabled
         self.mirror_review_enabled=mirror_review_enabled
         self.learning_case_enabled=learning_case_enabled
+        self.regenerative_review=None
+        if regenerative_review_policy is not None:
+            if ("N07","CCRO") not in self.keys:raise ValueError("DATA_ENG_PAIR_REQUIRED")
+            from sara.ccro.regenerative_review import RegenerativeReview
+            self.regenerative_review=RegenerativeReview(ccro_domain,regenerative_review_policy)
         self.training_permit_review=None
         if training_permit_policy is not None:
             if fruit_observer is None or not callable(getattr(ccro_domain,"admission_validate",None)):raise ValueError("TRAINING_REQUIRES_EXISTING_LEDGER")
@@ -173,6 +178,14 @@ class OriginCirculationV3:
         name=next(n for n,t in TARGETS.items() if t==target)
         receiver=self.receivers[(origin,target)]
         message={"source":origin,"target":name,"type":typ,"message_id":mid,"correlation_id":corr,"priority":priority,"ttl":30000,"vagus_version":"1.0","payload":payload}
+        regenerative=None
+        if typ==EVENT and payload.get("kind")=="ccro.sandhi.regenerative-contract.request@1.0.0":
+            if origin!="N07" or target!="CCRO" or self.regenerative_review is None:
+                raise CirculationError("DATA_ENG_NOT_ENABLED_OR_WRONG_OWNER",403)
+            try:regenerative=self.regenerative_review.prepare(origin,mid,corr,payload)
+            except (ValueError,TypeError,KeyError,UnicodeError) as exc:
+                # Never publish malformed domain requests or export raw bytes.
+                raise CirculationError("DATA_ENG_REVIEW_REJECTED",422) from None
         recovery=None
         if typ==CONTROL and self.recovery is not None:
             if self.recovery.lineage is not None:
@@ -188,6 +201,10 @@ class OriginCirculationV3:
             result=receiver.receive(message)
         receipt=result["event_receipt" if typ==EVENT else "control_receipt"]
         receipt.update(origin=origin,bodySha256=hashlib.sha256(raw).hexdigest())
+        if regenerative is not None:
+            if receipt.get("state")!="CONSUMED" or receipt.get("ccro_validation") is not True:
+                raise CirculationError("DATA_ENG_CONSUMPTION_UNCONFIRMED",502)
+            receipt["regenerative_review"],receipt["regenerative_contract"]=regenerative
         # This is a distinct authenticated domain observation, not any generic
         # event consumption. Do not replay the source operation when the
         # optional fruit record cannot be confirmed.
@@ -246,5 +263,8 @@ class OriginCirculationV3:
         if typ==CONTROL and recovery is None and self.logical_owner_observer is not None and receipt.get("state")=="APPLIED":
             try:self.logical_owner_observer.submit(target,origin,corr,payload,receipt)
             except Exception:pass  # Native control outcome is already confirmed.
-        out=base64.b64encode(json.dumps(receipt,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).decode()
+        receipt_bytes=json.dumps(receipt,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+        if regenerative is not None and len(receipt_bytes)>8192:
+            raise CirculationError("DATA_ENG_RECEIPT_BOUND",502)
+        out=base64.b64encode(receipt_bytes).decode()
         return {"receipt_b64":out,"consumerProof":proof("/receipt",out)}

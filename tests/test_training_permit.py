@@ -3,7 +3,7 @@ import time,json
 from test_opposite_review_runtime import start,send,KEYS
 KIND="ccro.training.permit.request@1.0.0"
 def action():
-    return {"schema":"soul.training.action/1","origin":"N06","target":"N07","operation":"neural.learn@1.0.0","correlation_id":"fixture-training-001","purpose":"isolated-authorization-test","vector_sha256":"a"*64,"dimension":8,"model_sha256":"e455cd1f1bfde592d47080a15272a2aefebf929969b0dd3f65585c4f4b0fee30","matrix_sha256":"df35fbb77422eed73919850893af4d6abf0d017f8f63c8fe3c622c0ac5efdce0","ccro_pin":"16840cceced78c2b88f45ba78318302a9e7f1584"}
+    return {"schema":"soul.training.action/1","origin":"N06","target":"N07","operation":"neural.learn@1.0.0","correlation_id":"fixture-training-001","purpose":"isolated-authorization-test","vector_sha256":"a"*64,"dimension":8,"model_sha256":"e455cd1f1bfde592d47080a15272a2aefebf929969b0dd3f65585c4f4b0fee30","matrix_sha256":"df35fbb77422eed73919850893af4d6abf0d017f8f63c8fe3c622c0ac5efdce0","ccro_pin":"cb07e57e14d0b6d9bfda76025a8c4284bfb3fe57"}
 def test_action_bound_review_once(monkeypatch,tmp_path):
     monkeypatch.setitem(KEYS,("N07","CCRO"),"fixture-n07-sara-policy-key-xxxxxxxx")
     a=action()
@@ -46,7 +46,8 @@ def test_prior_pin_cannot_authorize_under_new_exact_pin(monkeypatch,tmp_path):
     from sara.ccro.training_permit import shape
     monkeypatch.setitem(KEYS,("N07","CCRO"),"fixture-n07-sara-policy-key-xxxxxxxx")
     a=action();old={**a,"ccro_pin":"1970edd66bace521fd2124730ea642ad53af5b5b"}
-    assert shape(a) and not shape(old)
+    old67={**a,"ccro_pin":"16840cceced78c2b88f45ba78318302a9e7f1584"}
+    assert shape(a) and not shape(old) and not shape(old67)
     monkeypatch.setenv("SOUL_TRAINING_PERMIT_FIXTURE_ONLY","true")
     monkeypatch.setenv("SOUL_SARA_TRAINING_POLICY_JSON",json.dumps({"policy_id":"fixture-new-pin-policy","action":a,"expires_at_ms":int(time.time()*1000)+60000,"max_effects":1}))
     s,t=start(monkeypatch,tmp_path)
@@ -55,5 +56,7 @@ def test_prior_pin_cannot_authorize_under_new_exact_pin(monkeypatch,tmp_path):
         _,reply,_,_=send(s,"N07","CCRO","prior-pin-rejected",{"kind":KIND,"action":old})
         denied=reply["training_permit"]
         assert denied["status"]=="DENIED" and denied["action_authorized"] is False
+        _,reply,_,_=send(s,"N07","CCRO","prior67-pin-rejected",{"kind":KIND,"action":old67})
+        assert reply["training_permit"]["status"]=="DENIED" and reply["training_permit"]["action_authorized"] is False
         assert s.sandhi_observer._load()[0]==before and s.sandhi_observer.memory.trail()==versions
     finally:s.shutdown();s.server_close();t.join(timeout=5)
