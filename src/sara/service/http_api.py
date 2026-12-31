@@ -762,6 +762,13 @@ class SaraHTTPServer(ThreadingHTTPServer):
         self.logical_owner_observer = None
         self.opposite_review_enabled=os.getenv("SOUL_SANDHI_OPPOSITE_REVIEW_ENABLED")=="true"
         mirror_enabled=os.getenv("SOUL_SANDHI_MIRROR_REVIEW_ENABLED")=="true"
+        regenerative_policy=None
+        regenerative_config=os.getenv("SOUL_SARA_DATA_ENG_REVIEW_JSON","")
+        if regenerative_config:
+            if address[0]!="127.0.0.1" or os.getenv("SOUL_ORIGIN_CIRCULATION_V3_ENABLED")!="true":
+                raise ValueError("DATA_ENG_REQUIRES_V3_LOOPBACK")
+            from sara.ccro.regenerative_review import parse_policy
+            regenerative_policy=parse_policy(regenerative_config)
         training_policy=None
         training_config=os.getenv("SOUL_SARA_TRAINING_POLICY_JSON","")
         if training_config:
@@ -798,7 +805,8 @@ class SaraHTTPServer(ThreadingHTTPServer):
                         client=LogicalGatewayClient(owner,os.environ["SOUL_MESH_N01_URL"],os.environ[f"SOUL_LOGICAL_{owner}_GATEWAY_KEY"])
                         return LogicalSource(owner,sara_system.components["vagus_bus"],client.dispatch)
                     self.logical_owner_observer=LogicalOwnerObservations(source_factory)
-                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled,guarded_lineage_plan=lineage_plan,mirror_review_enabled=mirror_enabled,learning_case_enabled=os.getenv("SOUL_SANDHI_LEARNING_CASE_ENABLED")=="true",training_permit_policy=training_policy)
+                self.origin_circulation=OriginCirculationV3(sara_system.components["vagus_bus"],sara_system.components["trace"],sara_system.components["ccro_domain"],keys,fruit_observer=self.sandhi_observer,logical_owner_observer=self.logical_owner_observer,recovery_enabled=os.getenv("SOUL_SANDHI_RECOVERY_ENABLED")=="true",opposite_review_enabled=self.opposite_review_enabled,guarded_lineage_plan=lineage_plan,mirror_review_enabled=mirror_enabled,learning_case_enabled=os.getenv("SOUL_SANDHI_LEARNING_CASE_ENABLED")=="true",training_permit_policy=training_policy,regenerative_review_policy=regenerative_policy)
+        if regenerative_policy is not None and self.origin_circulation is None:raise ValueError("DATA_ENG_REQUIRES_V3")
         if training_policy is not None and self.origin_circulation is None:raise ValueError("TRAINING_REQUIRES_V3")
         if mirror_enabled and self.origin_circulation is None:raise ValueError("MIRROR_REQUIRES_V3")
         if lineage_plan is not None and (self.origin_circulation is None or self.origin_circulation.recovery is None or self.origin_circulation.recovery.lineage is None):

@@ -61,6 +61,7 @@ jobs:
       IDENTITY_REVIEW_BUNDLE: ''
       LOGICAL_IDENTITY_REVIEW_BUNDLE: ''
       SARA_MIRROR_ARCHIVED_B: ''
+      SARA_TEST_DATA_ENG_WHEEL: ''
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -111,6 +112,7 @@ jobs:
           tests/test_sandhi_identity_review_logical.py
           tests/test_fplr_inheritance_review.py
           tests/test_mirror_review_runtime.py
+          tests/test_regenerative_review_runtime.py
 
       - name: State bounded scope
         run: |
