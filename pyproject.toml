@@ -9,7 +9,7 @@ description = "Sistema de Arquitetura Regenerativa Autônoma"
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.24",
-  "ccro-cycle-engine @ git+https://github.com/divibisoul/campo-da-compreensao-regra-de-ouro.git@1970edd66bace521fd2124730ea642ad53af5b5b ; python_version >= '3.11'",
+  "ccro-cycle-engine @ git+https://github.com/divibisoul/campo-da-compreensao-regra-de-ouro.git@16840cceced78c2b88f45ba78318302a9e7f1584 ; python_version >= '3.11'",
 ]
 
 [project.optional-dependencies]
