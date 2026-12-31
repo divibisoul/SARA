@@ -24,6 +24,8 @@ PREFIX="ccro:sandhi:"
 OPPOSITE_REVIEW_KIND="ccro.sandhi.opposite-gate.request@1.0.0"
 OPPOSITE_REVIEW_PREFIX="ccro:opposite-review:"
 IDENTITY_REVIEW_PREFIX="ccro:identity-review:"
+INHERITANCE_REVIEW_PREFIX="ccro:fplr-inheritance:"
+INHERITANCE_REVIEW_LIMIT=64
 IDENTITY_REVIEW_LIMIT=64
 OPPOSITE_REVIEW_LIMIT=64
 # Preserve the genesis anchor: changing it would invalidate every prior snapshot.
@@ -198,6 +200,93 @@ class SandhiObservationLedger:
             except Exception:
                 status="UNCONFIRMED_REVIEW_PERSISTENCE"
             return {"status":status,"appended":True,"review":reviewed,"version_id":version.id}
+
+    @staticmethod
+    def _inheritance_pin():
+        # Only a verified installed CCRO distribution may issue this review.
+        from sara.ccro.domain_adapter import CCRODomainAdapter,CCRO_SOURCE_COMMIT,CCRO_WHEEL_SHA256
+        commit,artifact,record=CCRODomainAdapter._read_installed_origin()
+        if not record or not (commit==CCRO_SOURCE_COMMIT or (commit is None and artifact==CCRO_WHEEL_SHA256)):
+            raise ValueError("INHERITANCE_CCRO_PIN_INVALID")
+        return CCRO_SOURCE_COMMIT
+
+    def _inheritance_label(self,fruit_id,pair_id):
+        if not isinstance(fruit_id,str) or not re.fullmatch("SANDHI-FRUIT:[0-9a-f]{64}",fruit_id) or not valid_text(pair_id,128):
+            raise ValueError("INHERITANCE_IDENTITY_OR_BOUND")
+        return INHERITANCE_REVIEW_PREFIX+digest([fruit_id,pair_id])+":1"
+
+    def _inheritance_existing(self,fruit_id,pair_id):
+        label=self._inheritance_label(fruit_id,pair_id)
+        matches=[v for v in self.memory.trail() if v.label==label]
+        if len(matches)>1:raise ValueError("DUPLICATE_INHERITANCE_REVIEW")
+        if not matches:return None
+        version=matches[0];s=version.state
+        if (not self.memory.verify_integrity(version.id) or not isinstance(s,dict)
+            or set(s)!={"schema","fruit_id","pair_id","version","ccro_pin","proposal","certificate"}
+            or s["schema"]!="ccro.sandhi.fplr-inheritance-memory/1" or s["fruit_id"]!=fruit_id
+            or s["pair_id"]!=pair_id or s["version"]!=1 or s["ccro_pin"]!=self._inheritance_pin()):
+            raise ValueError("INVALID_INHERITANCE_SIDECAR")
+        return version,s
+
+    def _derive_inheritance(self,fruit_id,*,owner,expected_registration_sha256,expected_review_sha256,proposal,evidence_dir):
+        from ccro_cycle.fplr_inheritance import assess_inheritance
+        self._inheritance_pin()
+        if (evidence_dir is None or not isinstance(proposal,dict) or len(encode(proposal))>8192
+                or proposal.get("scope")!="ARCHIVED_IDENTITY_REVIEW"
+                or not self.memory.verify_history_integrity()):
+            raise ValueError("INHERITANCE_SCOPE_OR_HISTORY")
+        raw,records=self._load()
+        if fruit_id not in records:raise ValueError("UNKNOWN_INHERITANCE_FRUIT")
+        _,s=records[fruit_id];v1=self._identity_view_record(raw,s)
+        if s["owner"]!=owner or not v1["registered"] or expected_registration_sha256!=v1["registration_sha256"]:
+            raise ValueError("INHERITANCE_OWNER_OR_PREDECESSOR")
+        v2=self.identity_review_view(fruit_id,evidence_dir=evidence_dir)
+        if v2 is None or v2["review_sha256"]!=expected_review_sha256:
+            raise ValueError("INHERITANCE_VERIFIED_V2_REQUIRED")
+        g=create_nested_graph(s["receipt"]["instance_id"],"MESO",owner)
+        c=assess_inheritance(g,raw,s["receipt"],v1,owner=owner,proposal=proposal,
+            domain_events=s.get("domain_events"),prior_identity_review=v2,evidence_dir=evidence_dir)
+        if c["state"]!="LACUNA" or c["herdada"] or c["canonical_promotion"] or c["runtime_activation"]:
+            raise ValueError("INHERITANCE_ARCHIVE_GAP_REQUIRED")
+        return c
+
+    def fplr_inheritance_view(self,fruit_id,pair_id,*,evidence_dir):
+        """Trusted local read-only verification; no runtime endpoint."""
+        with self.lock:
+            existing=self._inheritance_existing(fruit_id,pair_id)
+            if existing is None:return None
+            _,s=existing;c=s["certificate"]
+            actual=self._derive_inheritance(fruit_id,owner=c["owner"],expected_registration_sha256=c["registration_sha256"],
+                expected_review_sha256=c["prior_identity_review_sha256"],proposal=s["proposal"],evidence_dir=evidence_dir)
+            if actual!=c:raise ValueError("INHERITANCE_CERTIFICATE_CONFLICT")
+            return actual
+
+    def review_fplr_inheritance(self,fruit_id,*,owner,expected_registration_sha256,expected_review_sha256,proposal,evidence_dir,append=False):
+        """Append only a bounded archive review to existing memory, never a fact."""
+        with self.lock:
+            c=self._derive_inheritance(fruit_id,owner=owner,expected_registration_sha256=expected_registration_sha256,
+                expected_review_sha256=expected_review_sha256,proposal=proposal,evidence_dir=evidence_dir)
+            if not append:return {"status":"LOCAL_INHERITANCE_PREVIEW","appended":False,"certificate":c}
+            pair_id=c["pair_id"]
+            existing=self._inheritance_existing(fruit_id,pair_id)
+            if existing is not None:
+                version,s=existing
+                actual=self.fplr_inheritance_view(fruit_id,pair_id,evidence_dir=evidence_dir)
+                if actual!=c or s["proposal"]!=proposal:raise ValueError("INHERITANCE_CERTIFICATE_CONFLICT")
+                return {"status":"INHERITANCE_ALREADY_RECORDED_DURABILITY_NOT_RECHECKED","appended":False,"certificate":actual,"version_id":version.id}
+            trail=self.memory.trail()
+            if len(trail)>=384 or sum(v.label.startswith(INHERITANCE_REVIEW_PREFIX) for v in trail)>=INHERITANCE_REVIEW_LIMIT:
+                raise ValueError("INHERITANCE_REVIEW_SCOPE_CAPACITY")
+            pin=self._inheritance_pin()
+            version=self.memory.store({"schema":"ccro.sandhi.fplr-inheritance-memory/1","fruit_id":fruit_id,
+                "pair_id":pair_id,"version":1,"ccro_pin":pin,"proposal":deepcopy(proposal),"certificate":c},
+                label=self._inheritance_label(fruit_id,pair_id))
+            try:
+                persisted=self.memory.persist_if_configured()
+                status="FILE_INHERITANCE_PERSISTED_NOT_RESTART_VERIFIED" if persisted else "LOCAL_INHERITANCE_PROCESS_ONLY"
+            except Exception:
+                status="UNCONFIRMED_INHERITANCE_PERSISTENCE"
+            return {"status":status,"appended":True,"certificate":c,"version_id":version.id}
 
     def relate_contemporaries(self,a,b,cohort_id,scope_id,foundation_refs,proof):
         """Explicit trusted in-process declaration only; never infer from time.
