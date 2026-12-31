@@ -113,6 +113,7 @@ jobs:
           tests/test_fplr_inheritance_review.py
           tests/test_mirror_review_runtime.py
           tests/test_regenerative_review_runtime.py
+          tests/test_matrix_pair_archive.py
 
       - name: State bounded scope
         run: |

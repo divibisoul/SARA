@@ -288,6 +288,36 @@ class SandhiObservationLedger:
                 status="UNCONFIRMED_INHERITANCE_PERSISTENCE"
             return {"status":status,"appended":True,"certificate":c,"version_id":version.id}
 
+    def review_matrix_pair_archive(self, archive, *, append=False):
+        """Preserve one retired Matrix review in existing memory, not raw Sandhi facts."""
+        from .matrix_pair_archive import derive, PREFIX, LIMIT
+        record=derive(archive)
+        label=PREFIX+record["review_id"]+":1"
+        with self.lock:
+            if not self.memory.verify_history_integrity():
+                raise ValueError("PAIR_ARCHIVE_MEMORY_INTEGRITY")
+            trail=self.memory.trail()
+            matches=[v for v in trail if v.label==label]
+            if len(matches)>1:
+                raise ValueError("PAIR_ARCHIVE_DUPLICATE_RECORD")
+            if matches:
+                v=matches[0]
+                if not self.memory.verify_integrity(v.id) or v.state!=record:
+                    raise ValueError("PAIR_ARCHIVE_RECORD_CONFLICT")
+                return {"status":"PAIR_ARCHIVE_EXISTING_HISTORY_ONLY", "appended":False,
+                        "record":record, "version_id":v.id}
+            if not append:
+                return {"status":"PAIR_ARCHIVE_PREVIEW", "appended":False,"record":record}
+            if len(trail)>=384 or sum(v.label.startswith(PREFIX) for v in trail)>=LIMIT:
+                raise ValueError("PAIR_ARCHIVE_CAPACITY")
+            version=self.memory.store(record,label=label)
+            try:
+                durable=self.memory.persist_if_configured()
+                status="FILE_PAIR_ARCHIVE_PERSISTED_NOT_RESTART_VERIFIED" if durable else "LOCAL_PAIR_ARCHIVE_PROCESS_ONLY"
+            except Exception:
+                status="UNCONFIRMED_PAIR_ARCHIVE_PERSISTENCE"
+            return {"status":status,"appended":True,"record":record,"version_id":version.id}
+
     def relate_contemporaries(self,a,b,cohort_id,scope_id,foundation_refs,proof):
         """Explicit trusted in-process declaration only; never infer from time.
         No public endpoint, no implication of distributed transport or causality.

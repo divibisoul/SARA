@@ -1,0 +1,7 @@
+# Arquivo histórico do retorno Matriz–Máquina
+
+A Matriz é o núcleo constitutivo; SARA apenas preserva a evidência entregue pela Matriz. O teste integrado envolveu CCRO, N01 e N07 e produziu um retorno autenticado, reaberto e retirado. Este piloto local arquiva **a revisão retirada** na mesma memória versionada existente, em prefixo separado de fatos Sandhi canônicos. Não cria Sandhi, não reativa retorno, não promove F/P/L/R, e não autoriza treino. A autoridade CCRO #68 continua intacta.
+
+O arquivo de prova é uma cópia byte a byte do blob Git a7d923b6a52811480c537e1d5441f0b1f5cc171b, commit 39ad6a7da4e0078c55f4161d3db9c9e8aefdd28f em CCRO, resultado do job 163743667960. A leitura valida o blob fixo, SHA-256 do recibo e da projeção, a identidade e os heads. As chaves efêmeras não foram arquivadas. A autenticação foi verificada na execução original; não é revalidada independentemente depois da expiração da chave. Não há endpoint novo nem aceitação de arquivos arbitrários.
+
+Testes: prévia sem escrever, append único, recuperação da memória em nova instância, idempotência, preservação dos fatos e rejeição de arquivo modificado; persistência ambígua não reexecuta operação. A retirada original é registrada como inelegibilidade irremovível neste recorte. Limite: pilotagem de arquivo conhecido; não significa persistência de todos os retornos nem operação de SARA durante o teste integrado original.
